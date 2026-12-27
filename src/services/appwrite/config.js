@@ -9,7 +9,7 @@ const rawEndpoint = (env.VITE_APPWRITE_ENDPOINT || '').trim();
 const rawProjectId = (env.VITE_APPWRITE_PROJECT_ID || '').trim();
 
 export const APPWRITE_CONFIG = {
-  endpoint: rawEndpoint || 'https://cloud.appwrite.io/v1',
+  endpoint: rawEndpoint || 'https://nyc.cloud.appwrite.io/v1',
   projectId: rawProjectId,
   databaseId: (env.VITE_APPWRITE_DATABASE_ID || 'portfolio_db').trim(),
   adminLabel: (env.VITE_APPWRITE_ADMIN_LABEL || 'admin').trim(),
@@ -35,12 +35,12 @@ export const APPWRITE_CONFIG = {
     seoMetadata: (env.VITE_APPWRITE_COLLECTION_SEO_METADATA || 'seo_metadata').trim(),
   },
   buckets: {
-    profileImages: (env.VITE_APPWRITE_BUCKET_PROFILE || 'profile_images').trim(),
-    projectThumbnails: (env.VITE_APPWRITE_BUCKET_PROJECT_THUMBNAILS || 'project_thumbnails').trim(),
-    projectScreenshots: (env.VITE_APPWRITE_BUCKET_PROJECT_SCREENSHOTS || 'project_screenshots').trim(),
-    certificationImages: (env.VITE_APPWRITE_BUCKET_CERTIFICATIONS || 'certification_images').trim(),
-    blogImages: (env.VITE_APPWRITE_BUCKET_BLOG || 'blog_images').trim(),
-    resumeFiles: (env.VITE_APPWRITE_BUCKET_RESUME || 'resume_files').trim(),
+    profileImages: (env.VITE_APPWRITE_BUCKET_PROFILE || 'portfolio_media').trim(),
+    projectThumbnails: (env.VITE_APPWRITE_BUCKET_PROJECT_THUMBNAILS || 'portfolio_media').trim(),
+    projectScreenshots: (env.VITE_APPWRITE_BUCKET_PROJECT_SCREENSHOTS || 'portfolio_media').trim(),
+    certificationImages: (env.VITE_APPWRITE_BUCKET_CERTIFICATIONS || 'portfolio_media').trim(),
+    blogImages: (env.VITE_APPWRITE_BUCKET_BLOG || 'portfolio_media').trim(),
+    resumeFiles: (env.VITE_APPWRITE_BUCKET_RESUME || 'portfolio_media').trim(),
   },
   functions: {
     contactHandler: (env.VITE_APPWRITE_FUNCTION_CONTACT_ID || 'contact_handler').trim(),
