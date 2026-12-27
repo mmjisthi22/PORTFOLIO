@@ -66,7 +66,8 @@ MJ-PORTFOLIO/
 ├── public/
 │   ├── favicon/                     # SVG & generated PNG favicons / PWA icons
 │   ├── images/                      # Generated 1200x630 Open Graph cover
-│   ├── _headers                     # Security headers for Netlify / Cloudflare Pages
+│   ├── _headers                     # Netlify security headers
+│   ├── _redirects                   # Netlify SPA fallback routing
 │   ├── manifest.webmanifest
 │   ├── robots.txt
 │   └── sitemap.xml
@@ -99,7 +100,7 @@ MJ-PORTFOLIO/
 │   ├── test/                        # Vitest security, validation, and functional test suite
 │   └── utils/                       # Zod schemas, sanitization, formatters
 ├── .env.example                     # Safe placeholder environment variables template
-├── vercel.json                      # Vercel security headers & SPA rewrites
+├── netlify.toml                     # Netlify build, security headers & SPA rewrites
 └── package.json
 ```
 
@@ -202,20 +203,17 @@ npm run dev
 
 ## Deployment Instructions
 
-### Vercel (Recommended)
+### Netlify (Recommended)
 1. Push your repository to GitHub (verify `.env` is ignored).
-2. Import the repository into Vercel (`Framework Preset: Vite`, `Build Command: npm run build`, `Output Directory: dist`).
-3. Add all `VITE_*` variables from `.env.example` in **Vercel → Project Settings → Environment Variables** (set `VITE_SITE_URL` to your real production domain, e.g. `https://yourname.dev`).
-4. Register your Vercel domain inside **Appwrite Console → Platforms (Web)** so CORS & session cookies work cleanly.
-5. `vercel.json` is preconfigured with security headers (`HSTS`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-Robots-Tag: noindex` on `/admin/*`) and SPA fallback rewrites.
-
-### Netlify / Cloudflare Pages
-- Build command: `npm run build`
-- Publish directory: `dist`
-- `public/_headers` is included automatically for production security headers. Add a `_redirects` rule `/* /index.html 200` for SPA fallback on non-prerendered routes.
+2. Import the repository into **Netlify** (`Add new site → Import an existing project → GitHub`).
+3. Netlify reads `netlify.toml` automatically (`Build command: npm run build`, `Publish directory: dist`, `Node 22`).
+4. Add all public `VITE_*` variables from `.env.example` under **Site configuration → Environment variables** (never add `APPWRITE_API_KEY` or `RESEND_API_KEY` to Netlify; they stay server-side in Appwrite Functions).
+   - `VITE_SITE_URL` is optional on Netlify because `scripts/generate-sitemap.mjs` and `scripts/prerender.mjs` automatically fall back to Netlify's built-in `URL` / `DEPLOY_PRIME_URL`.
+5. Register your Netlify hostname (e.g., `your-site.netlify.app` or `*.netlify.app`) inside **Appwrite Console → Overview → Integrations → Platforms → Add Platform → Web App** so CORS & admin sessions work cleanly.
+6. `netlify.toml`, `public/_headers`, and `public/_redirects` are preconfigured with production security headers (`HSTS`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-Robots-Tag: noindex` on `/admin/*`, immutable asset caching) and SPA fallback rewrites.
 
 ### Triggering SEO Rebuilds After Content Updates
-Because `npm run build` pulls published project and blog slugs from Appwrite to generate `sitemap.xml` and prerendered HTML files (`dist/projects/<slug>/index.html`, `dist/blog/<slug>/index.html`), you can optionally connect a Vercel/Netlify Deploy Hook to an Appwrite Database Event Webhook whenever you publish a new project or article!
+Because `npm run build` pulls published project and blog slugs from Appwrite to generate `sitemap.xml` and prerendered HTML files (`dist/projects/<slug>/index.html`, `dist/blog/<slug>/index.html`), you can optionally connect a Netlify Build Hook (**Site configuration → Build & deploy → Build hooks**) to an Appwrite Database Event Webhook whenever you publish a new project or article!
 
 ---
 

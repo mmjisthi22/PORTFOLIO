@@ -9,7 +9,7 @@ This guide walks through configuring **Appwrite Cloud** (or self-hosted Appwrite
 2. Copy your **Project ID** and **API Endpoint** (e.g. `https://cloud.appwrite.io/v1`) from **Settings**.
 3. Under **Overview → Integrations → Platforms → Add Platform → Web App**, add:
    - `localhost` (for local development)
-   - Your production domain (e.g. `yourdomain.com` or `*.vercel.app`)
+   - Your production domain (e.g. `yourdomain.com` or `*.netlify.app`)
 
 ---
 

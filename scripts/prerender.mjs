@@ -5,8 +5,8 @@ import { Client, TablesDB, Query } from 'node-appwrite';
 
 const rootDir = process.cwd();
 const distDir = path.join(rootDir, 'dist');
-const vercelProdUrl = (process.env.VERCEL_PROJECT_PRODUCTION_URL || '').trim();
-const fallbackSiteUrl = vercelProdUrl ? `https://${vercelProdUrl}` : 'https://yourdomain.com';
+const netlifyUrl = (process.env.URL || process.env.DEPLOY_PRIME_URL || '').trim();
+const fallbackSiteUrl = netlifyUrl || 'https://yourdomain.com';
 const siteUrl = (process.env.VITE_SITE_URL || fallbackSiteUrl).trim().replace(/\/+$/, '');
 const endpoint = (process.env.VITE_APPWRITE_ENDPOINT || '').trim();
 const projectId = (process.env.VITE_APPWRITE_PROJECT_ID || '').trim();
