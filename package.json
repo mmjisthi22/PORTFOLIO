@@ -16,6 +16,7 @@
     "appwrite:setup": "node appwrite/scripts/setup.mjs",
     "appwrite:seed": "node appwrite/scripts/seed.mjs",
     "appwrite:deploy-fn": "node appwrite/scripts/deploy-function.mjs",
+    "appwrite:deploy-site": "node appwrite/scripts/deploy-site.mjs",
     "appwrite:verify": "node appwrite/scripts/verify.mjs",
     "email:test": "node appwrite/scripts/test-email.mjs",
     "seo:sitemap": "node scripts/generate-sitemap.mjs"
