@@ -33,6 +33,7 @@ Thumbs.db
 # Test coverage
 coverage/
 
-# Appwrite local CLI artifacts
+# Appwrite & Vercel local CLI artifacts
 .appwrite/
+.vercel/
 
