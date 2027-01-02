@@ -106,6 +106,41 @@ describe('Portfolio Functional & Route Protection Tests', () => {
     expect(screen.getByText(/Project Screenshots \(2\)/i)).toBeInTheDocument();
   });
 
+  it('applies stored project themeConfig synchronously without orange flashing and renders formatted rich-text HTML safely', async () => {
+    const extractSpy = vi.spyOn(projectThemeUtils, 'extractProjectThemeFromImage');
+    const baseBundle = await portfolioService.fetchPublicBundle();
+    const themedProjects = baseBundle.projects.map((p) =>
+      p.slug === 'luman-ai-learning-management-system'
+        ? {
+            ...p,
+            themeConfig: JSON.stringify({
+              presetId: 'royal-violet',
+              primary: '#7c3aed',
+              secondary: '#a78bfa',
+              accent: '#8b5cf6',
+              background: '#090712',
+              surface: '#130f22',
+              text: '#faf5ff',
+            }),
+            fullDescription:
+              '<h2>System Architecture</h2><p>Built with <strong>modular services</strong>.</p><ul><li>Zero-flash theme tokens</li></ul><script>window.__xss=1</script>',
+          }
+        : p,
+    );
+    vi.spyOn(portfolioService, 'fetchPublicBundle').mockResolvedValue({ ...baseBundle, projects: themedProjects });
+
+    const { container } = renderAtRoute('/projects/luman-ai-learning-management-system');
+
+    expect(await screen.findByRole('heading', { name: /System Architecture/i })).toBeInTheDocument();
+    const article = container.querySelector('article.project-detail-themed');
+    expect(article).toHaveAttribute('data-project-primary', '#7c3aed');
+    expect(article).toHaveAttribute('data-project-theme-source', 'configured');
+    expect(extractSpy).not.toHaveBeenCalled();
+    expect(screen.getByText(/Zero-flash theme tokens/i)).toBeInTheDocument();
+    expect(container.querySelector('.project-prose script')).toBeNull();
+    expect(article.innerHTML).not.toContain('__xss');
+  });
+
   it('cycles featured projects studio slider and filters skills interactively on Home', async () => {
     const user = userEvent.setup();
     renderAtRoute('/');

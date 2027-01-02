@@ -6,12 +6,16 @@ import {
   getSafeErrorMessage,
   estimateReadingTime,
 } from '@/utils/security';
-import { sanitizeRichHtml } from '@/utils/htmlSanitizer';
+import { renderSafeRichHtml, sanitizeRichHtml } from '@/utils/htmlSanitizer';
 import { resolveTechIconKey } from '@/assets/icons/techIconResolver';
 import {
+  PROJECT_THEME_PRESETS,
   buildProjectThemeFromRgb,
   extractDominantRgbFromPixels,
+  parseProjectThemeConfig,
   projectThemeToCssVars,
+  resolveProjectTheme,
+  serializeProjectThemeConfig,
 } from '@/utils/projectTheme';
 import { contactFormSchema, projectSchema, adminLoginSchema } from '@/utils/validation';
 import { validateUploadFile } from '@/services/appwrite/storageService';
@@ -123,25 +127,52 @@ describe('Security & Sanitization Utilities', () => {
     const vars = projectThemeToCssVars(blueTheme);
     expect(vars['--pt-accent']).toBe(blueTheme.accent);
     expect(vars['--pt-accent-rgb']).toBe(blueTheme.accentRgb);
+
+    // Explicit per-project stored themeConfig resolves synchronously with all 6 color roles
+    const emeraldPreset = PROJECT_THEME_PRESETS.find((p) => p.id === 'emerald-matrix');
+    const serialized = serializeProjectThemeConfig(emeraldPreset);
+    expect(parseProjectThemeConfig(serialized)).toMatchObject({
+      presetId: 'emerald-matrix',
+      primary: '#10b981',
+      surface: '#0e1915',
+    });
+    const resolved = resolveProjectTheme({ themeConfig: serialized });
+    expect(resolved.isConfigured).toBe(true);
+    expect(resolved.primary).toBe('#10b981');
+    const configuredVars = projectThemeToCssVars(resolved);
+    expect(configuredVars['--pt-primary']).toBe('#10b981');
+    expect(configuredVars['--pt-bg']).toBe('#060c0a');
+    expect(configuredVars['--pt-surface']).toBe('#0e1915');
+    expect(configuredVars['--pt-text']).toBe('#f0fdf4');
   });
 
-  it('sanitizes XSS vectors out of rich HTML blog content', () => {
+  it('sanitizes XSS vectors out of rich HTML while preserving safe formatting, colors, and figures', () => {
     const dirty = `
-      <h2>Safe Heading</h2>
-      <p>Clean paragraph</p>
+      <h2 style="text-align: center; color: #38bdf8; background-image: url(javascript:alert(1))">Safe Heading</h2>
+      <p style="font-size: 18px">Clean <strong>bold</strong>, <u>underline</u>, <mark style="background-color: rgba(255, 92, 0, 0.25)">highlight</mark></p>
+      <figure data-rich-figure="true" data-width="75%"><img src="https://cdn.example.test/arch.png" alt="Architecture" style="width: 75%" onerror="alert(1)" /><figcaption>System diagram</figcaption></figure>
       <script>window.pwned = true</script>
-      <img src="x" onerror="alert(1)" />
-      <a href="javascript:alert(2)" onclick="steal()">Click</a>
+      <a href="javascript:alert(2)" onclick="steal()">Bad Link</a>
+      <a href="https://github.com/mmjisthi22/PORTFOLIO">Good Link</a>
       <iframe src="https://evil.com"></iframe>
     `;
     const clean = sanitizeRichHtml(dirty);
-    expect(clean).toContain('<h2>Safe Heading</h2>');
-    expect(clean).toContain('<p>Clean paragraph</p>');
+    expect(clean).toContain('Safe Heading');
+    expect(clean).toContain('text-align: center');
+    expect(clean).toContain('color: #38bdf8');
+    expect(clean).toContain('font-size: 18px');
+    expect(clean).toContain('<figcaption>System diagram</figcaption>');
+    expect(clean).toContain('rel="noopener noreferrer"');
+    expect(clean).not.toContain('background-image');
     expect(clean).not.toContain('<script>');
     expect(clean).not.toContain('onerror');
     expect(clean).not.toContain('onclick');
     expect(clean).not.toContain('<iframe');
     expect(clean).not.toContain('javascript:');
+
+    // Legacy plain-text descriptions normalize cleanly into paragraphs
+    const plain = renderSafeRichHtml('First paragraph.\n\nSecond paragraph.');
+    expect(plain).toBe('<p>First paragraph.</p><p>Second paragraph.</p>');
   });
 
   it('rejects malicious or oversized file uploads in Appwrite storage validation', () => {

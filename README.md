@@ -23,7 +23,8 @@ A production-grade, database-driven personal developer portfolio and separate Ad
   - `/admin/hero` — Split giant typography, headlines, CTAs, portrait cutout
   - `/admin/about` — Narrative, background, objectives, strengths, engineering interests
   - `/admin/skills` — Skill categories & skills with real brand SVG icons
-  - `/admin/projects` — Full case study CRUD, featured/publish flags, ordering, thumbnail & multi-screenshot uploader
+  - `/admin/projects` — Visual project card manager with search, status/category/tech filters, and sorting
+  - `/admin/projects/new` & `/admin/projects/:id/edit` — Dedicated full-page project editor with TipTap rich-text editor, drag-and-drop media gallery, Skills tech picker, and per-project Theme Configuration (6 color tokens, 8 presets, auto-detect from thumbnail, live preview)
   - `/admin/experience` — Professional experience timeline
   - `/admin/education` — Degrees, coursework, academic notes
   - `/admin/certifications` — Certifications, courses, awards, certificate upload & verification links
@@ -40,7 +41,7 @@ A production-grade, database-driven personal developer portfolio and separate Ad
 | --- | --- |
 | **Frontend** | React 19 (JSX), Vite 8, Tailwind CSS 4, React Router DOM 7, Lucide React |
 | **Animations** | GSAP 3, GSAP ScrollTrigger, GSAP SplitText |
-| **Forms & Validation** | React Hook Form, Zod 4, `@hookform/resolvers`, Sonner |
+| **Rich Text & Forms** | TipTap 3 (`@tiptap/react`), React Hook Form, Zod 4, `@hookform/resolvers`, Sonner |
 | **Backend / BaaS** | Appwrite (Auth, Databases, Storage, Functions) |
 | **Security & SEO** | DOMPurify, React Helmet Async, Static Route Prerenderer, Sitemap Generator |
 | **Testing & Tooling** | Vitest, React Testing Library, ESLint 9, Sharp (asset optimization) |
@@ -196,6 +197,8 @@ npm run dev
 | `npm run appwrite:setup` | Provisions all 15 collections, indexes, permissions, and 6 storage buckets in Appwrite |
 | `npm run appwrite:seed` | Seeds editable sample content and uploads `assets/HERO.png` to Appwrite |
 | `npm run appwrite:deploy-fn` | Deploys `contact_handler` Appwrite Function and syncs Resend/contact environment variables |
+| `npm run appwrite:deploy-site` | Builds & deploys the frontend directly to Appwrite Sites (`*.appwrite.network`) with CORS & env vars |
+| `npm run appwrite:migrate-themes` | Adds optional `themeConfig` column to `projects` and backfills existing projects safely |
 | `npm run email:test` | Verifies live Resend + Appwrite Cloud Function email delivery end-to-end |
 | `npm run seo:sitemap` | Regenerates `public/sitemap.xml` and `public/robots.txt` |
 
@@ -203,7 +206,14 @@ npm run dev
 
 ## Deployment Instructions
 
-### Netlify (Recommended)
+### Appwrite Sites (Automated One-Command Deploy)
+With your Appwrite credentials in local `.env` (gitignored), deploy directly to **Appwrite Sites**:
+```bash
+npm run appwrite:deploy-site
+```
+This automatically provisions the Vite Static Site (`fallbackFile: index.html`), binds your `*.appwrite.network` domain, registers it as a Web Platform in Appwrite for CORS/auth, sets only public `VITE_*` build variables, uploads a clean source archive, and builds live on Appwrite Cloud.
+
+### Netlify (Git-Based Alternative)
 1. Push your repository to GitHub (verify `.env` is ignored).
 2. Import the repository into **Netlify** (`Add new site → Import an existing project → GitHub`).
 3. Netlify reads `netlify.toml` automatically (`Build command: npm run build`, `Publish directory: dist`, `Node 22`).

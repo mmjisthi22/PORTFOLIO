@@ -104,7 +104,8 @@ export default function AdminProfilePage() {
   return (
     <div>
       <AdminPageHeader
-        title="Profile & Resume / CV"
+        eyebrow="Contact & Identity"
+        title="Contact Information & Resume"
         description="Manage personal branding, contact details, availability status, avatar, and downloadable CV PDF."
       />
 

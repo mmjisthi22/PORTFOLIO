@@ -24,6 +24,7 @@ import { usePortfolio } from '@/contexts/PortfolioContext';
 import { portfolioService } from '@/services/appwrite/portfolioService';
 import { SeoHead } from '@/components/common/SeoHead';
 import { Breadcrumbs } from '@/components/common/Breadcrumbs';
+import { RichTextContent } from '@/components/common/RichTextContent';
 import { PageEntrance } from '@/components/animations/PageTransition';
 import { TechBadge } from '@/assets/icons/TechIcons';
 import { buildSkillLookupMap, dedupeTechnologies, getSkillMeta } from '@/utils/skillLookup';
@@ -35,21 +36,38 @@ import { sanitizeProjectUrl } from '@/utils/security';
 import {
   DEFAULT_PROJECT_THEME,
   extractProjectThemeFromImage,
-  getCachedProjectTheme,
+  getCachedProjectThemeOrNull,
+  parseProjectThemeConfig,
   projectThemeToCssVars,
+  resolveProjectTheme,
 } from '@/utils/projectTheme';
+
+function needsAsyncThemeResolution(proj) {
+  if (!proj) return false;
+  if (proj.theme?.isConfigured || parseProjectThemeConfig(proj.themeConfig)) return false;
+  if (!proj.thumbnailUrl) return false;
+  return !getCachedProjectThemeOrNull(proj.thumbnailUrl);
+}
 
 export default function ProjectDetailPage() {
   const { slug } = useParams();
-  const { projects, skills, profile, seoMetadata, siteSettings } = usePortfolio();
+  const { projects, skills, profile, seoMetadata, siteSettings, isLoading: portfolioLoading } = usePortfolio();
   const skillMap = useMemo(() => buildSkillLookupMap(skills), [skills]);
-  const [project, setProject] = useState(() => projects.find((p) => p.slug === slug) || null);
-  const [loading, setLoading] = useState(!project);
+
+  const matchedProject = useMemo(
+    () => projects.find((p) => p.slug === slug) || null,
+    [projects, slug],
+  );
+
+  const [project, setProject] = useState(matchedProject);
+  const [loading, setLoading] = useState(!matchedProject);
   const [activeMediaIndex, setActiveMediaIndex] = useState(0);
   const [lightboxIndex, setLightboxIndex] = useState(null);
-  const [projectTheme, setProjectTheme] = useState(() =>
-    getCachedProjectTheme(projects.find((p) => p.slug === slug)?.thumbnailUrl),
-  );
+
+  // Resolve stored project theme synchronously before first render (eliminates orange flash!)
+  const [projectTheme, setProjectTheme] = useState(() => resolveProjectTheme(matchedProject));
+  const [themeReady, setThemeReady] = useState(() => !needsAsyncThemeResolution(matchedProject));
+
   const lightboxRef = useRef(null);
   const lightboxImgRef = useRef(null);
 
@@ -58,10 +76,16 @@ export default function ProjectDetailPage() {
     setActiveMediaIndex(0);
     setLightboxIndex(null);
 
-    const cached = projects.find((p) => p.slug === slug);
-    if (cached) {
-      setProject(cached);
+    if (matchedProject) {
+      setProject(matchedProject);
+      setProjectTheme(resolveProjectTheme(matchedProject));
+      setThemeReady(!needsAsyncThemeResolution(matchedProject));
       setLoading(false);
+      return undefined;
+    }
+
+    if (portfolioLoading) {
+      setLoading(true);
       return undefined;
     }
 
@@ -69,10 +93,15 @@ export default function ProjectDetailPage() {
     portfolioService
       .fetchProjectBySlug(slug)
       .then((res) => {
-        if (active) setProject(res);
+        if (!active) return;
+        setProject(res);
+        setProjectTheme(resolveProjectTheme(res));
+        setThemeReady(!needsAsyncThemeResolution(res));
       })
       .catch(() => {
-        if (active) setProject(null);
+        if (!active) return;
+        setProject(null);
+        setThemeReady(true);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -81,29 +110,58 @@ export default function ProjectDetailPage() {
     return () => {
       active = false;
     };
-  }, [slug, projects]);
+  }, [slug, matchedProject, portfolioLoading]);
 
-  // Dynamically extract dominant color theme from the current project's uploaded thumbnail
+  // Only perform fallback thumbnail extraction if a legacy project has NO saved `themeConfig` in Appwrite.
+  // Hold a neutral skeleton until resolved (max 650ms safety timeout) so default orange NEVER flashes first!
   useEffect(() => {
-    const thumbUrl = project?.thumbnailUrl;
-    if (!thumbUrl) {
+    if (!project) {
       setProjectTheme(DEFAULT_PROJECT_THEME);
+      setThemeReady(true);
+      return undefined;
+    }
+
+    const configured = resolveProjectTheme(project);
+    if (configured.isConfigured || !project.thumbnailUrl) {
+      setProjectTheme(configured);
+      setThemeReady(true);
+      return undefined;
+    }
+
+    const cached = getCachedProjectThemeOrNull(project.thumbnailUrl);
+    if (cached) {
+      setProjectTheme(cached);
+      setThemeReady(true);
       return undefined;
     }
 
     let active = true;
-    setProjectTheme(getCachedProjectTheme(thumbUrl));
+    setThemeReady(false);
 
-    extractProjectThemeFromImage(thumbUrl).then((extracted) => {
-      if (active) {
+    const safetyTimer = setTimeout(() => {
+      if (active) setThemeReady(true);
+    }, 650);
+
+    extractProjectThemeFromImage(project.thumbnailUrl)
+      .then((extracted) => {
+        if (!active) return;
         setProjectTheme(extracted);
-      }
-    });
+        setThemeReady(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setProjectTheme(DEFAULT_PROJECT_THEME);
+        setThemeReady(true);
+      })
+      .finally(() => {
+        clearTimeout(safetyTimer);
+      });
 
     return () => {
       active = false;
+      clearTimeout(safetyTimer);
     };
-  }, [project?.thumbnailUrl]);
+  }, [project]);
 
   // Unified gallery list starting with the primary thumbnail followed by all unique screenshots
   const mediaItems = useMemo(() => {
@@ -201,10 +259,18 @@ export default function ProjectDetailPage() {
     setActiveMediaIndex((prev) => (prev + 1) % mediaItems.length);
   };
 
-  if (loading) {
+  // Hold neutral obsidian skeleton while fetching OR resolving an uncached legacy theme (prevents orange flash)
+  if (loading || (project && !themeReady)) {
     return (
-      <div className="site-container site-page">
-        <div className="h-96 animate-pulse rounded-3xl bg-white/[0.04]" />
+      <div className="site-container site-page" aria-busy="true">
+        <div className="space-y-6">
+          <div className="h-6 w-48 animate-pulse rounded-lg bg-white/[0.04]" />
+          <div className="h-[460px] animate-pulse rounded-3xl bg-white/[0.04]" />
+          <div className="grid gap-6 lg:grid-cols-12">
+            <div className="h-64 animate-pulse rounded-3xl bg-white/[0.04] lg:col-span-8" />
+            <div className="h-64 animate-pulse rounded-3xl bg-white/[0.04] lg:col-span-4" />
+          </div>
+        </div>
       </div>
     );
   }
@@ -245,12 +311,22 @@ export default function ProjectDetailPage() {
   const themeStyle = projectThemeToCssVars(projectTheme);
   const screenshotCount = Math.max(0, mediaItems.length - (project.thumbnailUrl ? 1 : 0));
 
+  const hasMainSections = Boolean(
+    project.fullDescription ||
+      project.keyFeatures?.length > 0 ||
+      project.responsibilities?.length > 0 ||
+      project.technicalChallenges ||
+      project.solutionsImplemented,
+  );
+
   return (
     <article
       className="project-detail-themed site-page"
       style={themeStyle}
       data-project-accent={projectTheme.accent}
+      data-project-primary={projectTheme.primary}
       data-project-hue={projectTheme.hue}
+      data-project-theme-source={projectTheme.isConfigured ? 'configured' : projectTheme.isExtracted ? 'extracted' : 'default'}
     >
       <SeoHead
         overrides={{
@@ -267,40 +343,53 @@ export default function ProjectDetailPage() {
           <Breadcrumbs items={breadcrumbs} />
         </div>
 
-        {/* Top Showcase Frame: Title, Introduction, Primary Actions & Screenshots Gallery */}
+        {/* Top Showcase Frame: Title, Introduction, Actions & Screenshots Gallery */}
         <div data-page-enter className="project-editorial-frame p-6 sm:p-8 lg:p-10">
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
             <span
               className="rounded-full px-3 py-1 font-semibold"
               style={{
-                border: '1px solid rgba(var(--pt-accent-rgb), 0.45)',
-                backgroundColor: 'rgba(var(--pt-accent-rgb), 0.14)',
-                color: 'var(--pt-accent-bright)',
+                border: '1px solid rgba(var(--pt-primary-rgb), 0.45)',
+                backgroundColor: 'rgba(var(--pt-primary-rgb), 0.14)',
+                color: 'var(--pt-secondary)',
               }}
             >
               {project.category}
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#17171f] px-3 py-1 text-zinc-300">
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1"
+              style={{
+                border: '1px solid var(--pt-border)',
+                backgroundColor: 'var(--pt-surface-elevated)',
+                color: 'var(--pt-text-muted)',
+              }}
+            >
               {project.projectType === 'Group' ? (
-                <Users className="h-3.5 w-3.5 text-[var(--pt-accent)]" aria-hidden="true" />
+                <Users className="h-3.5 w-3.5" style={{ color: 'var(--pt-primary)' }} aria-hidden="true" />
               ) : (
-                <UserCheck className="h-3.5 w-3.5 text-[var(--pt-accent)]" aria-hidden="true" />
+                <UserCheck className="h-3.5 w-3.5" style={{ color: 'var(--pt-primary)' }} aria-hidden="true" />
               )}
-              {project.projectType || 'Individual'} Project
+              <span>{project.projectType || 'Individual'} Project</span>
             </span>
             {project.completionDate && (
-              <span className="inline-flex items-center gap-1.5 text-zinc-400">
-                <Calendar className="h-3.5 w-3.5 text-[var(--pt-accent)]" aria-hidden="true" />
-                {formatMonthYear(project.completionDate)}
+              <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--pt-text-muted)' }}>
+                <Calendar className="h-3.5 w-3.5" style={{ color: 'var(--pt-primary)' }} aria-hidden="true" />
+                <span>{formatMonthYear(project.completionDate)}</span>
               </span>
             )}
           </div>
 
-          <h1 className="mt-4 text-3xl font-bold tracking-tight text-white sm:text-4xl lg:text-5xl">
+          <h1
+            className="mt-4 text-3xl font-bold tracking-tight sm:text-4xl lg:text-5xl"
+            style={{ color: 'var(--pt-text)' }}
+          >
             {project.title}
           </h1>
 
-          <p className="mt-4 max-w-3xl text-base leading-relaxed text-zinc-300">
+          <p
+            className="mt-4 max-w-3xl text-base leading-relaxed sm:text-lg"
+            style={{ color: 'var(--pt-text-muted)' }}
+          >
             {project.shortDescription}
           </p>
 
@@ -332,9 +421,9 @@ export default function ProjectDetailPage() {
             <button
               type="button"
               onClick={handleShare}
-              className="btn-project-dark inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium text-zinc-200"
+              className="btn-project-dark inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium"
             >
-              <Share2 className="h-4 w-4 text-[var(--pt-accent-bright)]" aria-hidden="true" />
+              <Share2 className="h-4 w-4" style={{ color: 'var(--pt-secondary)' }} aria-hidden="true" />
               <span>Share</span>
             </button>
           </div>
@@ -342,12 +431,11 @@ export default function ProjectDetailPage() {
           {/* Interactive Top Visual Showcase & Project Screenshots Gallery */}
           {activeMedia && (
             <div className="mt-8 space-y-4" data-testid="project-top-gallery">
-              {/* Active Main Visual Stage */}
               <div
                 className="group relative overflow-hidden rounded-2xl bg-[#0b0b0f]"
                 style={{
                   border: '1px solid rgba(var(--pt-accent-rgb), 0.3)',
-                  boxShadow: '0 22px 48px -24px rgba(var(--pt-accent-rgb), 0.32)',
+                  boxShadow: '0 22px 48px -24px rgba(var(--pt-primary-rgb), 0.32)',
                 }}
               >
                 <button
@@ -364,18 +452,16 @@ export default function ProjectDetailPage() {
                   />
                 </button>
 
-                {/* Subtle Top-Right Expand Control */}
                 <button
                   type="button"
                   onClick={() => setLightboxIndex(safeMediaIndex)}
                   aria-label="Open full-screen gallery view"
                   className="ui-press absolute right-3 top-3 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/70 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:border-[var(--pt-accent)] sm:right-4 sm:top-4"
                 >
-                  <Maximize2 className="h-3.5 w-3.5 text-[var(--pt-accent-bright)]" aria-hidden="true" />
+                  <Maximize2 className="h-3.5 w-3.5" style={{ color: 'var(--pt-secondary)' }} aria-hidden="true" />
                   <span className="hidden sm:inline">Expand</span>
                 </button>
 
-                {/* Prev / Next Gallery Controls when Screenshots Exist */}
                 {mediaItems.length > 1 && (
                   <>
                     <button
@@ -404,17 +490,19 @@ export default function ProjectDetailPage() {
                 )}
               </div>
 
-              {/* Project Screenshots Gallery Strip — Positioned Directly Under Title & Main Showcase */}
               {mediaItems.length > 1 && (
                 <div>
                   <div className="mb-2.5 flex items-center justify-between gap-2 text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-widest text-[var(--pt-accent-bright)]">
-                      <Images className="h-3.5 w-3.5 text-[var(--pt-accent)]" aria-hidden="true" />
+                    <span
+                      className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-widest"
+                      style={{ color: 'var(--pt-secondary)' }}
+                    >
+                      <Images className="h-3.5 w-3.5" style={{ color: 'var(--pt-primary)' }} aria-hidden="true" />
                       <span>
                         Project Screenshots{screenshotCount > 0 ? ` (${screenshotCount})` : ''}
                       </span>
                     </span>
-                    <span className="text-zinc-400">Select to preview or expand</span>
+                    <span style={{ color: 'var(--pt-text-muted)' }}>Select to preview or expand</span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
@@ -431,10 +519,10 @@ export default function ProjectDetailPage() {
                           className="group relative overflow-hidden rounded-xl bg-[#0b0b0f] text-left transition-all duration-200"
                           style={{
                             border: isActive
-                              ? '1.5px solid var(--pt-accent)'
-                              : '1px solid rgba(255, 255, 255, 0.1)',
+                              ? '2px solid var(--pt-primary)'
+                              : '1px solid var(--pt-border)',
                             boxShadow: isActive
-                              ? '0 0 0 2px rgba(var(--pt-accent-rgb), 0.25), 0 10px 24px -12px rgba(var(--pt-accent-rgb), 0.5)'
+                              ? '0 0 0 2px rgba(var(--pt-primary-rgb), 0.25), 0 10px 24px -12px rgba(var(--pt-primary-rgb), 0.5)'
                               : 'none',
                           }}
                         >
@@ -456,102 +544,113 @@ export default function ProjectDetailPage() {
           )}
         </div>
 
-        {/* Main Content Grid */}
+        {/* Flexible Content Grid */}
         <div data-page-enter className="mt-8 grid gap-6 lg:grid-cols-12 lg:gap-8">
-          {/* Left Detailed Case Study */}
-          <div className="min-w-0 space-y-6 lg:col-span-8">
-            {project.fullDescription && (
-              <section className="project-surface-card rounded-3xl p-6 sm:p-8">
-                <h2 className="flex items-center gap-2.5 text-xl font-bold text-white">
-                  <span
-                    className="h-5 w-1 shrink-0 rounded-full"
-                    style={{ backgroundColor: 'var(--pt-accent)' }}
-                    aria-hidden="true"
-                  />
-                  <span>Project Overview</span>
-                </h2>
-                <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-zinc-300 sm:text-base">
-                  {project.fullDescription}
-                </p>
-              </section>
-            )}
+          {/* Left Detailed Case Study (adapts cleanly when sections exist) */}
+          {hasMainSections && (
+            <div className="min-w-0 space-y-6 lg:col-span-8">
+              {project.fullDescription && (
+                <section className="project-surface-card rounded-3xl p-6 sm:p-8">
+                  <h2 className="flex items-center gap-2.5 text-xl font-bold" style={{ color: 'var(--pt-text)' }}>
+                    <span
+                      className="h-5 w-1 shrink-0 rounded-full"
+                      style={{ backgroundColor: 'var(--pt-primary)' }}
+                      aria-hidden="true"
+                    />
+                    <span>Project Overview</span>
+                  </h2>
+                  <RichTextContent content={project.fullDescription} variant="project" className="mt-4" />
+                </section>
+              )}
 
-            {project.keyFeatures?.length > 0 && (
-              <section className="project-surface-card rounded-3xl p-6 sm:p-8">
-                <h2 className="flex items-center gap-2 text-xl font-bold text-white">
-                  <Layers className="h-5 w-5 text-[var(--pt-accent)]" aria-hidden="true" />
-                  <span>Key Features</span>
-                </h2>
-                <ul className="mt-4 space-y-3 text-sm text-zinc-300 sm:text-base">
-                  {project.keyFeatures.map((feature, idx) => (
-                    <li key={idx} className="flex items-start gap-2.5">
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--pt-accent)]" aria-hidden="true" />
-                      <span>{feature}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
+              {project.keyFeatures?.length > 0 && (
+                <section className="project-surface-card rounded-3xl p-6 sm:p-8">
+                  <h2 className="flex items-center gap-2 text-xl font-bold" style={{ color: 'var(--pt-text)' }}>
+                    <Layers className="h-5 w-5" style={{ color: 'var(--pt-primary)' }} aria-hidden="true" />
+                    <span>Key Features</span>
+                  </h2>
+                  <ul className="mt-4 space-y-3 text-sm sm:text-base" style={{ color: 'var(--pt-text-muted)' }}>
+                    {project.keyFeatures.map((feature, idx) => (
+                      <li key={idx} className="flex items-start gap-2.5">
+                        <CheckCircle2
+                          className="mt-0.5 h-4 w-4 shrink-0"
+                          style={{ color: 'var(--pt-primary)' }}
+                          aria-hidden="true"
+                        />
+                        <span>{feature}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
 
-            {project.responsibilities?.length > 0 && (
-              <section className="project-surface-card rounded-3xl p-6 sm:p-8">
-                <h2 className="flex items-center gap-2.5 text-xl font-bold text-white">
-                  <span
-                    className="h-5 w-1 shrink-0 rounded-full"
-                    style={{ backgroundColor: 'var(--pt-accent)' }}
-                    aria-hidden="true"
-                  />
-                  <span>My Responsibilities</span>
-                </h2>
-                <ul className="mt-4 space-y-2.5 text-sm text-zinc-300 sm:text-base">
-                  {project.responsibilities.map((item, idx) => (
-                    <li key={idx} className="flex items-start gap-2.5">
-                      <span
-                        className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: 'var(--pt-accent)' }}
-                        aria-hidden="true"
-                      />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
+              {project.responsibilities?.length > 0 && (
+                <section className="project-surface-card rounded-3xl p-6 sm:p-8">
+                  <h2 className="flex items-center gap-2.5 text-xl font-bold" style={{ color: 'var(--pt-text)' }}>
+                    <span
+                      className="h-5 w-1 shrink-0 rounded-full"
+                      style={{ backgroundColor: 'var(--pt-primary)' }}
+                      aria-hidden="true"
+                    />
+                    <span>My Responsibilities</span>
+                  </h2>
+                  <ul className="mt-4 space-y-2.5 text-sm sm:text-base" style={{ color: 'var(--pt-text-muted)' }}>
+                    {project.responsibilities.map((item, idx) => (
+                      <li key={idx} className="flex items-start gap-2.5">
+                        <span
+                          className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: 'var(--pt-primary)' }}
+                          aria-hidden="true"
+                        />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
 
-            {(project.technicalChallenges || project.solutionsImplemented) && (
-              <section className="grid gap-6 sm:grid-cols-2">
-                {project.technicalChallenges && (
-                  <div className="project-surface-card min-w-0 rounded-3xl p-6">
-                    <h2 className="flex items-center gap-2 text-base font-bold text-white">
-                      <Wrench className="h-4 w-4 text-[var(--pt-accent)]" aria-hidden="true" />
-                      <span>Technical Challenges</span>
-                    </h2>
-                    <p className="mt-3 text-sm leading-relaxed text-zinc-400">
-                      {project.technicalChallenges}
-                    </p>
-                  </div>
-                )}
+              {(project.technicalChallenges || project.solutionsImplemented) && (
+                <section
+                  className={`grid gap-6 ${
+                    project.technicalChallenges && project.solutionsImplemented ? 'sm:grid-cols-2' : ''
+                  }`}
+                >
+                  {project.technicalChallenges && (
+                    <div className="project-surface-card min-w-0 rounded-3xl p-6">
+                      <h2 className="flex items-center gap-2 text-base font-bold" style={{ color: 'var(--pt-text)' }}>
+                        <Wrench className="h-4 w-4" style={{ color: 'var(--pt-primary)' }} aria-hidden="true" />
+                        <span>Technical Challenges</span>
+                      </h2>
+                      <p className="mt-3 whitespace-pre-line text-sm leading-relaxed" style={{ color: 'var(--pt-text-muted)' }}>
+                        {project.technicalChallenges}
+                      </p>
+                    </div>
+                  )}
 
-                {project.solutionsImplemented && (
-                  <div className="project-surface-highlight min-w-0 rounded-3xl p-6">
-                    <h2 className="flex items-center gap-2 text-base font-bold text-white">
-                      <Lightbulb className="h-4 w-4 text-[var(--pt-accent-bright)]" aria-hidden="true" />
-                      <span>Solutions Implemented</span>
-                    </h2>
-                    <p className="mt-3 text-sm leading-relaxed text-zinc-300">
-                      {project.solutionsImplemented}
-                    </p>
-                  </div>
-                )}
-              </section>
-            )}
-          </div>
+                  {project.solutionsImplemented && (
+                    <div className="project-surface-highlight min-w-0 rounded-3xl p-6">
+                      <h2 className="flex items-center gap-2 text-base font-bold" style={{ color: 'var(--pt-text)' }}>
+                        <Lightbulb className="h-4 w-4" style={{ color: 'var(--pt-secondary)' }} aria-hidden="true" />
+                        <span>Solutions Implemented</span>
+                      </h2>
+                      <p className="mt-3 whitespace-pre-line text-sm leading-relaxed" style={{ color: 'var(--pt-text)' }}>
+                        {project.solutionsImplemented}
+                      </p>
+                    </div>
+                  )}
+                </section>
+              )}
+            </div>
+          )}
 
           {/* Right Sidebar: Tech Stack, Links & Contact CTA */}
-          <aside className="min-w-0 space-y-6 lg:col-span-4">
+          <aside className={`min-w-0 space-y-6 ${hasMainSections ? 'lg:col-span-4' : 'lg:col-span-12'}`}>
             {project.technologies?.length > 0 && (
               <div className="project-surface-card rounded-3xl p-6">
-                <h2 className="text-xs font-semibold uppercase tracking-widest text-[var(--pt-accent-bright)]">
+                <h2
+                  className="text-xs font-semibold uppercase tracking-widest"
+                  style={{ color: 'var(--pt-secondary)' }}
+                >
                   Technology Stack
                 </h2>
                 <div className="mt-4 flex flex-wrap gap-2">
@@ -575,7 +674,10 @@ export default function ProjectDetailPage() {
 
             {(githubHref || demoHref) && (
               <div className="project-surface-card rounded-3xl p-6">
-                <h2 className="text-xs font-semibold uppercase tracking-widest text-[var(--pt-accent-bright)]">
+                <h2
+                  className="text-xs font-semibold uppercase tracking-widest"
+                  style={{ color: 'var(--pt-secondary)' }}
+                >
                   Project Links
                 </h2>
                 <div className="mt-4 flex flex-col gap-2.5">
@@ -608,10 +710,13 @@ export default function ProjectDetailPage() {
             )}
 
             <div className="project-surface-highlight rounded-3xl p-6">
-              <h2 className="text-xs font-semibold uppercase tracking-widest text-[var(--pt-accent-bright)]">
+              <h2
+                className="text-xs font-semibold uppercase tracking-widest"
+                style={{ color: 'var(--pt-secondary)' }}
+              >
                 Interested in this build?
               </h2>
-              <p className="mt-2 text-xs leading-relaxed text-zinc-300">
+              <p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--pt-text-muted)' }}>
                 Want to discuss the architecture, tech decisions, or collaborate on a similar system?
               </p>
               <Link
@@ -627,39 +732,68 @@ export default function ProjectDetailPage() {
 
         {/* Related Projects */}
         {related.length > 0 && (
-          <section className="mt-12 border-t border-white/[0.08] pt-10 sm:mt-16 sm:pt-12">
+          <section
+            className="mt-12 pt-10 sm:mt-16 sm:pt-12"
+            style={{ borderTop: '1px solid var(--pt-border)' }}
+          >
             <div className="mb-6 flex items-center justify-between gap-4">
-              <h2 className="text-2xl font-bold text-white">More Projects</h2>
+              <h2 className="text-2xl font-bold" style={{ color: 'var(--pt-text)' }}>
+                More Projects
+              </h2>
               <Link
                 to="/projects"
-                className="text-sm font-semibold text-[var(--pt-accent-bright)] transition-colors hover:text-[var(--pt-accent)]"
+                className="text-sm font-semibold transition-colors"
+                style={{ color: 'var(--pt-secondary)' }}
               >
                 View All →
               </Link>
             </div>
             <div className="grid gap-6 md:grid-cols-3">
-              {related.map((item) => (
-                <Link
-                  key={item.$id || item.slug}
-                  to={`/projects/${item.slug}`}
-                  className="project-related-card group flex min-w-0 flex-col rounded-3xl p-4 sm:p-5"
-                >
-                  <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#0b0b0f]">
-                    <img
-                      src={item.thumbnailUrl}
-                      alt={item.title}
-                      loading="lazy"
-                      className="aspect-[16/10] w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
-                    />
-                  </div>
-                  <div className="mt-4 px-0.5">
-                    <p className="text-xs font-medium text-[var(--pt-accent-bright)]">{item.category}</p>
-                    <h3 className="project-related-title mt-1.5 font-bold text-white transition-colors">
-                      {item.title}
-                    </h3>
-                  </div>
-                </Link>
-              ))}
+              {related.map((item) => {
+                const relTheme = resolveProjectTheme(item);
+                return (
+                  <Link
+                    key={item.$id || item.slug}
+                    to={`/projects/${item.slug}`}
+                    onMouseEnter={() => {
+                      if (!relTheme.isConfigured && item.thumbnailUrl) {
+                        extractProjectThemeFromImage(item.thumbnailUrl);
+                      }
+                    }}
+                    className="project-related-card group flex min-w-0 flex-col rounded-2xl p-4"
+                  >
+                    <div
+                      className="overflow-hidden rounded-xl bg-[#0b0b0f]"
+                      style={{ border: '1px solid var(--pt-border)' }}
+                    >
+                      <img
+                        src={item.thumbnailUrl}
+                        alt={item.title}
+                        loading="lazy"
+                        className="aspect-[16/9] w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                      />
+                    </div>
+                    <div className="mt-4 px-0.5">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: relTheme.primary }}
+                          aria-hidden="true"
+                        />
+                        <p className="text-xs font-medium" style={{ color: 'var(--pt-secondary)' }}>
+                          {item.category}
+                        </p>
+                      </div>
+                      <h3
+                        className="project-related-title mt-1.5 font-bold transition-colors"
+                        style={{ color: 'var(--pt-text)' }}
+                      >
+                        {item.title}
+                      </h3>
+                    </div>
+                  </Link>
+                );
+              })}
             </div>
           </section>
         )}
@@ -722,7 +856,7 @@ export default function ProjectDetailPage() {
               className="max-h-[82svh] w-auto max-w-full rounded-2xl object-contain"
               style={{
                 border: '1px solid rgba(var(--pt-accent-rgb), 0.42)',
-                boxShadow: '0 24px 60px -16px rgba(var(--pt-accent-rgb), 0.35)',
+                boxShadow: '0 24px 60px -16px rgba(var(--pt-primary-rgb), 0.35)',
               }}
             />
             {mediaItems.length > 1 && (

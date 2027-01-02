@@ -137,15 +137,15 @@ export const projectSchema = z.object({
     .min(2, 'Slug is required')
     .max(180)
     .regex(/^[a-z0-9-]+$/, 'Slug must contain only lowercase letters, numbers, and hyphens'),
-  shortDescription: z.string().trim().min(10, 'Short description is required').max(500),
-  fullDescription: z.string().trim().max(8000).optional().default(''),
+  shortDescription: z.string().trim().min(10, 'Short description is required').max(400, 'Short description must be under 400 characters'),
+  fullDescription: z.string().trim().max(20000, 'Description must be under 20,000 characters').optional().default(''),
   category: z.string().trim().min(2, 'Category is required').max(80),
   projectType: z.enum(['Individual', 'Group']).default('Individual'),
   technologiesText: z.string().optional().default(''),
   responsibilitiesText: z.string().optional().default(''),
   keyFeaturesText: z.string().optional().default(''),
-  technicalChallenges: z.string().trim().max(3000).optional().default(''),
-  solutionsImplemented: z.string().trim().max(3000).optional().default(''),
+  technicalChallenges: z.string().trim().max(20000).optional().default(''),
+  solutionsImplemented: z.string().trim().max(20000).optional().default(''),
   githubUrl: optionalHttpUrl.optional().default(''),
   liveDemoUrl: optionalHttpUrl.optional().default(''),
   completionDate: z.string().trim().max(32).optional().default(''),
@@ -154,6 +154,7 @@ export const projectSchema = z.object({
   displayPriority: z.coerce.number().int().min(0).max(9999).default(100),
   seoTitle: z.string().trim().max(160).optional().default(''),
   seoDescription: z.string().trim().max(320).optional().default(''),
+  themeConfig: z.string().max(2000).optional().default(''),
 });
 
 export const experienceSchema = z.object({

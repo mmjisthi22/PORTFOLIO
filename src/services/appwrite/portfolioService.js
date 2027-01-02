@@ -3,6 +3,7 @@ import { tablesDB } from './client';
 import { APPWRITE_CONFIG, isAppwriteConfigured } from './config';
 import { storageService } from './storageService';
 import { createDocumentedPlaceholderSvg } from '@/constants/assets';
+import { resolveProjectTheme } from '@/utils/projectTheme';
 
 const CACHE_TTL_MS = 60 * 1000;
 const SESSION_STALE_TTL_MS = 5 * 60 * 1000;
@@ -111,7 +112,7 @@ function enrichProject(doc) {
       ? doc.screenshotUrls
       : [];
 
-  return {
+  const enriched = {
     ...doc,
     technologies: Array.isArray(doc.technologies) ? doc.technologies : [],
     responsibilities: Array.isArray(doc.responsibilities) ? doc.responsibilities : [],
@@ -119,7 +120,10 @@ function enrichProject(doc) {
     screenshotFileIds: Array.isArray(doc.screenshotFileIds) ? doc.screenshotFileIds : [],
     thumbnailUrl,
     screenshotUrls,
+    themeConfig: typeof doc.themeConfig === 'string' ? doc.themeConfig : '',
   };
+  enriched.theme = resolveProjectTheme(enriched);
+  return enriched;
 }
 
 function enrichCertification(doc) {
@@ -386,6 +390,18 @@ export const portfolioService = {
     };
   },
 
+  async getAdminDocument(collectionKey, rowId) {
+    if (!isAppwriteConfigured()) {
+      throw new Error('Appwrite is not configured.');
+    }
+    const tableId = APPWRITE_CONFIG.collections[collectionKey] || collectionKey;
+    return tablesDB.getRow({
+      databaseId: APPWRITE_CONFIG.databaseId,
+      tableId,
+      rowId,
+    });
+  },
+
   async createAdminDocument(collectionKey, data, rowId = ID.unique()) {
     if (!isAppwriteConfigured()) {
       throw new Error('Appwrite is not configured.');
@@ -448,21 +464,24 @@ export const portfolioService = {
       throw new Error('Appwrite is not configured.');
     }
     const [projects, skills, experience, education, certifications, blogPosts, messages] = await Promise.all([
-      this.listAdminCollection('projects', [Query.orderDesc('$updatedAt'), Query.limit(25)]),
+      this.listAdminCollection('projects', [Query.orderDesc('$updatedAt'), Query.limit(100)]),
       this.listAdminCollection('skills', [Query.limit(1)]),
       this.listAdminCollection('experience', [Query.limit(1)]),
       this.listAdminCollection('education', [Query.limit(1)]),
       this.listAdminCollection('certifications', [Query.limit(1)]),
       this.listAdminCollection('blogPosts', [Query.orderDesc('$updatedAt'), Query.limit(10)]),
-      this.listAdminCollection('contactMessages', [Query.orderDesc('$createdAt'), Query.limit(10)]),
+      this.listAdminCollection('contactMessages', [Query.orderDesc('$createdAt'), Query.limit(25)]),
     ]);
 
-    const unreadMessages = messages.documents.filter((m) => m.status === 'unread').length;
+    const publishedProjects = projects.documents.filter((p) => p.isPublished).length;
+    const draftProjects = Math.max(0, projects.total - publishedProjects);
+    const unreadMessages = messages.documents.filter((m) => (m.status || 'unread') === 'unread').length;
 
     return {
       counts: {
         projects: projects.total,
-        publishedProjects: projects.documents.filter((p) => p.isPublished).length,
+        publishedProjects,
+        draftProjects,
         skills: skills.total,
         experience: experience.total,
         education: education.total,

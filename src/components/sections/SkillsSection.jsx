@@ -5,23 +5,56 @@ import { ScrollReveal } from '@/components/animations/ScrollReveal';
 import { SectionBlock } from '@/components/common/SectionBlock';
 import { gsap, prefersReducedMotion } from '@/components/animations/gsapConfig';
 
-const INITIAL_ALL_COUNT = 6;
+const UNCATEGORIZED_SLUG = '__uncategorized__';
 
 export function SkillsSection() {
   const { skillCategories, skills } = usePortfolio();
-  const [selectedCategory, setSelectedCategory] = useState('all');
-  const [showAllSkills, setShowAllSkills] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState('');
   const gridRef = useRef(null);
 
-  const categorySkills = useMemo(() => {
-    if (selectedCategory === 'all') return skills;
-    return skills.filter((s) => s.categorySlug === selectedCategory);
-  }, [skills, selectedCategory]);
+  const groupedCategories = useMemo(() => {
+    const groups = [];
+    const knownSlugs = new Set();
 
-  const displayedSkills = useMemo(() => {
-    if (selectedCategory !== 'all' || showAllSkills) return categorySkills;
-    return categorySkills.slice(0, INITIAL_ALL_COUNT);
-  }, [categorySkills, selectedCategory, showAllSkills]);
+    for (const cat of skillCategories) {
+      knownSlugs.add(cat.slug);
+      const items = skills.filter((s) => s.categorySlug === cat.slug);
+      if (items.length > 0) {
+        groups.push({
+          id: cat.$id || cat.slug,
+          slug: cat.slug,
+          name: cat.name,
+          skills: items,
+        });
+      }
+    }
+
+    const uncategorized = skills.filter((s) => !s.categorySlug || !knownSlugs.has(s.categorySlug));
+    if (uncategorized.length > 0) {
+      groups.push({
+        id: UNCATEGORIZED_SLUG,
+        slug: UNCATEGORIZED_SLUG,
+        name: 'Other',
+        skills: uncategorized,
+      });
+    }
+
+    return groups;
+  }, [skillCategories, skills]);
+
+  const activeCategorySlug = useMemo(() => {
+    if (groupedCategories.some((g) => g.slug === selectedCategory)) {
+      return selectedCategory;
+    }
+    return groupedCategories[0]?.slug || '';
+  }, [groupedCategories, selectedCategory]);
+
+  const activeGroup = useMemo(
+    () => groupedCategories.find((g) => g.slug === activeCategorySlug) || null,
+    [groupedCategories, activeCategorySlug],
+  );
+
+  const displayedSkills = activeGroup?.skills || [];
 
   useEffect(() => {
     if (!gridRef.current || prefersReducedMotion()) return undefined;
@@ -40,9 +73,9 @@ export function SkillsSection() {
       );
     }, gridRef);
     return () => ctx.revert();
-  }, [selectedCategory, displayedSkills.length]);
+  }, [activeCategorySlug, displayedSkills.length]);
 
-  if (!skills.length) return null;
+  if (!skills.length || !groupedCategories.length) return null;
 
   return (
     <SectionBlock id="skills">
@@ -61,47 +94,34 @@ export function SkillsSection() {
               <span className="mt-1 block">Technologies</span>
             </h2>
             <p className="mt-3 text-base text-zinc-400">
-              Full-stack languages, frameworks &amp; engineering tools
+              Full-stack languages, frameworks &amp; engineering tools organized by category
             </p>
 
-            {/* Clean Category Filter Tabs */}
+            {/* Categorized Filter Tabs */}
             <div
               role="tablist"
               aria-label="Filter skills by category"
               className="mt-6 flex flex-wrap gap-2 lg:mt-8"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={selectedCategory === 'all'}
-                onClick={() => setSelectedCategory('all')}
-                className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${
-                  selectedCategory === 'all'
-                    ? 'bg-[#ff5c00] text-white'
-                    : 'border border-white/12 bg-[#121216] text-zinc-300 hover:border-white/30 hover:text-white'
-                }`}
-              >
-                All ({skills.length})
-              </button>
-
-              {skillCategories.map((cat) => {
-                const count = skills.filter((s) => s.categorySlug === cat.slug).length;
-                if (count === 0) return null;
-                const active = selectedCategory === cat.slug;
+              {groupedCategories.map((group) => {
+                const active = activeCategorySlug === group.slug;
                 return (
                   <button
-                    key={cat.$id || cat.slug}
+                    key={group.id}
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    onClick={() => setSelectedCategory(cat.slug)}
+                    onClick={() => setSelectedCategory(group.slug)}
                     className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${
                       active
                         ? 'bg-[#ff5c00] text-white'
                         : 'border border-white/12 bg-[#121216] text-zinc-300 hover:border-white/30 hover:text-white'
                     }`}
                   >
-                    {cat.name}
+                    {group.name}
+                    <span className={`ml-1.5 text-xs ${active ? 'text-white/85' : 'text-zinc-500'}`}>
+                      ({group.skills.length})
+                    </span>
                   </button>
                 );
               })}
@@ -113,10 +133,23 @@ export function SkillsSection() {
             <div className="h-full min-h-[260px] w-px bg-white/12" />
           </div>
 
-          {/* Right Spacious Circular Nodes (Clean, uncluttered, readable labels) */}
+          {/* Right Spacious Circular Nodes for the Active Category */}
           <div className="min-w-0 lg:col-span-6 lg:pl-6">
+            {activeGroup && (
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <h3 className="text-sm font-semibold uppercase tracking-[0.14em] text-zinc-400">
+                  {activeGroup.name}
+                </h3>
+                <span className="text-xs text-zinc-500">
+                  {displayedSkills.length} {displayedSkills.length === 1 ? 'skill' : 'skills'}
+                </span>
+              </div>
+            )}
+
             <div
               ref={gridRef}
+              role="tabpanel"
+              aria-label={activeGroup ? `${activeGroup.name} skills` : 'Skills'}
               className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4"
             >
               {displayedSkills.map((skill) => (
@@ -142,20 +175,6 @@ export function SkillsSection() {
                 </div>
               ))}
             </div>
-
-            {selectedCategory === 'all' && categorySkills.length > INITIAL_ALL_COUNT && (
-              <div className="mt-6 flex justify-center sm:justify-start">
-                <button
-                  type="button"
-                  onClick={() => setShowAllSkills((prev) => !prev)}
-                  className="btn-dark-pill rounded-full px-5 py-2.5 text-sm font-medium text-zinc-200"
-                >
-                  {showAllSkills
-                    ? 'Show fewer technologies'
-                    : `Show all ${categorySkills.length} technologies`}
-                </button>
-              </div>
-            )}
           </div>
         </div>
       </ScrollReveal>

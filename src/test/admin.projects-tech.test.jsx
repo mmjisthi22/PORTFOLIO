@@ -2,10 +2,11 @@ import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { toast } from 'sonner';
 import { AppProviders } from '@/app/providers/AppProviders';
 import AdminProjectsPage from '@/pages/admin/AdminProjectsPage';
+import AdminProjectEditorPage from '@/pages/admin/AdminProjectEditorPage';
 import ProjectsPage from '@/pages/public/ProjectsPage';
 import { portfolioService, invalidatePortfolioCache } from '@/services/appwrite/portfolioService';
 
@@ -41,6 +42,15 @@ const MOCK_PROJECTS = [
     isFeatured: true,
     isPublished: true,
     displayPriority: 1,
+    themeConfig: JSON.stringify({
+      presetId: 'electric-cobalt',
+      primary: '#2563eb',
+      secondary: '#60a5fa',
+      accent: '#3b82f6',
+      background: '#060913',
+      surface: '#0e1526',
+      text: '#f8fafc',
+    }),
   },
   {
     $id: 'proj-2',
@@ -56,14 +66,14 @@ const MOCK_PROJECTS = [
   },
 ];
 
-describe('Admin Skills-to-Project Technology Picker & Full Technology Display', () => {
+describe('Admin Projects Manager, Dedicated Editor, Theme Config & Full Tech Display', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     invalidatePortfolioCache();
     toast.dismiss();
   });
 
-  it('shows all technologies used across projects in AdminProjectsPage and allows picking project technologies from Skills', async () => {
+  it('lists all technologies across projects, filters cleanly, and navigates to the dedicated project editor with Skills picker & Theme configuration', async () => {
     const user = userEvent.setup();
 
     vi.spyOn(portfolioService, 'listAdminCollection').mockImplementation(async (key) => {
@@ -74,11 +84,25 @@ describe('Admin Skills-to-Project Technology Picker & Full Technology Display', 
     });
 
     const createSpy = vi.spyOn(portfolioService, 'createAdminDocument').mockResolvedValue({ $id: 'proj-new' });
+    vi.spyOn(portfolioService, 'getAdminDocument').mockResolvedValue({
+      $id: 'proj-new',
+      title: 'DevPulse Monitor',
+      slug: 'devpulse-monitor',
+      shortDescription: 'Realtime API telemetry dashboard with alerting.',
+      category: 'Full-Stack Web',
+      projectType: 'Individual',
+      technologies: ['React.js', 'Prisma ORM', 'WebSockets'],
+      isPublished: true,
+    });
 
     render(
       <AppProviders>
         <MemoryRouter initialEntries={['/admin/projects']}>
-          <AdminProjectsPage />
+          <Routes>
+            <Route path="/admin/projects" element={<AdminProjectsPage />} />
+            <Route path="/admin/projects/new" element={<AdminProjectEditorPage />} />
+            <Route path="/admin/projects/:id/edit" element={<AdminProjectEditorPage />} />
+          </Routes>
         </MemoryRouter>
       </AppProviders>,
     );
@@ -89,7 +113,7 @@ describe('Admin Skills-to-Project Technology Picker & Full Technology Display', 
     expect(within(summary).getByRole('button', { name: /Prisma ORM/i })).toBeInTheDocument();
     expect(within(summary).getByRole('button', { name: /Redis/i })).toBeInTheDocument();
 
-    // 2. Project row displays ALL 7 technologies without truncation
+    // 2. Project card displays ALL 7 technologies without truncation
     const lumanTechRow = screen.getByLabelText('Luman AI technologies');
     for (const tech of MOCK_PROJECTS[0].technologies) {
       expect(within(lumanTechRow).getByText(tech)).toBeInTheDocument();
@@ -102,37 +126,42 @@ describe('Admin Skills-to-Project Technology Picker & Full Technology Display', 
     await user.click(within(summary).getByRole('button', { name: /All Projects/i }));
     expect(screen.getByRole('heading', { name: 'HireHive' })).toBeInTheDocument();
 
-    // 4. Open Add Project modal, select technologies directly from Admin Skills + add a custom technology
-    await user.click(screen.getByRole('button', { name: /Add Project/i }));
-    const dialog = await screen.findByRole('dialog', { name: /Create New Project/i });
+    // 4. Navigate to the dedicated Add Project page (no giant popup modal)
+    await user.click(screen.getByRole('link', { name: /Add Project/i }));
+    expect(await screen.findByRole('heading', { name: /Create New Project/i })).toBeInTheDocument();
 
-    await user.type(within(dialog).getByLabelText(/Project Title/i), 'DevPulse Monitor');
+    await user.type(screen.getByLabelText(/Project Title/i), 'DevPulse Monitor');
     await user.type(
-      within(dialog).getByLabelText(/Short Description/i),
+      screen.getByLabelText(/Short Summary/i),
       'Realtime API telemetry dashboard with alerting.',
     );
 
-    // Pick directly from Skills created in Admin Panel
-    await user.click(within(dialog).getByRole('button', { name: /^React\.js$/i }));
-    await user.click(within(dialog).getByRole('button', { name: /^Prisma ORM$/i }));
+    // 5. Switch to Tech & Features tab and pick directly from Admin Skills + custom technology
+    await user.click(screen.getByRole('tab', { name: /Tech & Features/i }));
+    await user.click(screen.getByRole('button', { name: /^React\.js$/i }));
+    await user.click(screen.getByRole('button', { name: /^Prisma ORM$/i }));
+    await user.type(screen.getByLabelText(/Add custom technology/i), 'WebSockets');
+    await user.click(screen.getByRole('button', { name: /^Add$/i }));
 
-    // Add a custom technology too
-    await user.type(within(dialog).getByLabelText(/Add custom technology/i), 'WebSockets');
-    await user.click(within(dialog).getByRole('button', { name: /^Add$/i }));
+    // 6. Switch to Theme & Colors tab and choose Emerald Matrix preset
+    await user.click(screen.getByRole('tab', { name: /Theme & Colors/i }));
+    await user.click(screen.getByRole('button', { name: /Emerald Matrix/i }));
+    expect(screen.getByTestId('project-theme-live-preview')).toBeInTheDocument();
 
-    await user.click(within(dialog).getByRole('button', { name: /Create Project/i }));
+    // 7. Publish project and verify persisted payload includes themeConfig & technologies
+    await user.click(screen.getByRole('button', { name: /Publish Project/i }));
 
     expect(createSpy).toHaveBeenCalledTimes(1);
-    expect(createSpy).toHaveBeenCalledWith(
-      'projects',
-      expect.objectContaining({
-        title: 'DevPulse Monitor',
-        technologies: ['React.js', 'Prisma ORM', 'WebSockets'],
-      }),
-    );
-  }, 15000);
+    const [, savedPayload] = createSpy.mock.calls[0];
+    expect(savedPayload.title).toBe('DevPulse Monitor');
+    expect(savedPayload.technologies).toEqual(['React.js', 'Prisma ORM', 'WebSockets']);
+    expect(JSON.parse(savedPayload.themeConfig)).toMatchObject({
+      presetId: 'emerald-matrix',
+      primary: '#10b981',
+    });
+  }, 20000);
 
-  it('displays every technology on public ProjectsPage cards without truncation and applies custom skill icons', async () => {
+  it('displays every technology on public ProjectsPage cards without truncation and applies custom skill icons & project themes', async () => {
     const baseBundle = await portfolioService.fetchPublicBundle();
     vi.spyOn(portfolioService, 'fetchPublicBundle').mockResolvedValue({
       ...baseBundle,
@@ -156,14 +185,11 @@ describe('Admin Skills-to-Project Technology Picker & Full Technology Display', 
 
     expect(await screen.findByRole('heading', { name: 'Luman AI' })).toBeInTheDocument();
 
-    // All 7 technologies rendered (previously truncated at 5)
     for (const tech of MOCK_PROJECTS[0].technologies) {
       expect(screen.getAllByText(tech).length).toBeGreaterThan(0);
     }
 
-    // Custom iconUrl defined on the Admin Skill "Prisma ORM" is rendered automatically on the project card
     const prismaImg = screen.getByAltText('Prisma ORM logo');
     expect(prismaImg).toHaveAttribute('src', 'https://cdn.example.test/prisma.svg');
   });
 });
-

@@ -1,15 +1,28 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { Edit2, Layers, Plus, Search, Star, Trash2, Upload, X } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  ArrowUpDown,
+  Calendar,
+  Edit2,
+  ExternalLink,
+  FolderKanban,
+  Layers,
+  Palette,
+  Plus,
+  Search,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Query } from 'appwrite';
 import { portfolioService } from '@/services/appwrite/portfolioService';
 import { storageService } from '@/services/appwrite/storageService';
 import { APPWRITE_CONFIG } from '@/services/appwrite/config';
 import { usePortfolio } from '@/contexts/PortfolioContext';
-import { projectSchema } from '@/utils/validation';
-import { getSafeErrorMessage, parseListInput, slugify } from '@/utils/security';
+import { getSafeErrorMessage } from '@/utils/security';
+import { formatFullDate } from '@/utils/formatters';
+import { resolveProjectTheme } from '@/utils/projectTheme';
 import { TechBadge, TechLogo } from '@/assets/icons/TechIcons';
 import {
   aggregateProjectTechnologies,
@@ -20,66 +33,32 @@ import {
 } from '@/utils/skillLookup';
 import {
   AdminBadge,
-  AdminField,
+  AdminEmptyState,
   AdminLoadingState,
-  AdminModal,
   AdminPageHeader,
-  AdminToggle,
   ConfirmDialog,
   adminInputClass,
 } from '@/components/admin/AdminUI';
-import { FileUploadField } from '@/components/admin/FileUploadField';
-import { SkillTechPicker } from '@/components/admin/SkillTechPicker';
-
-const EMPTY_FORM = {
-  title: '',
-  slug: '',
-  shortDescription: '',
-  fullDescription: '',
-  category: 'Full-Stack Web',
-  projectType: 'Individual',
-  technologiesText: '',
-  responsibilitiesText: '',
-  keyFeaturesText: '',
-  technicalChallenges: '',
-  solutionsImplemented: '',
-  githubUrl: '',
-  liveDemoUrl: '',
-  completionDate: '',
-  isFeatured: false,
-  isPublished: true,
-  displayPriority: 10,
-  seoTitle: '',
-  seoDescription: '',
-};
 
 export default function AdminProjectsPage() {
   const { refresh } = usePortfolio();
+  const navigate = useNavigate();
+
   const [items, setItems] = useState([]);
   const [skills, setSkills] = useState([]);
-  const [skillCategories, setSkillCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'published' | 'draft'
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [selectedTechFilter, setSelectedTechFilter] = useState('all');
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editing, setEditing] = useState(null);
+  const [sortBy, setSortBy] = useState('priority'); // 'priority' | 'updated' | 'title'
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
-
-  const [selectedTechnologies, setSelectedTechnologies] = useState([]);
-  const [thumbnailFileId, setThumbnailFileId] = useState('');
-  const [screenshotFileIds, setScreenshotFileIds] = useState([]);
-  const [uploadingShot, setUploadingShot] = useState(false);
-
-  const form = useForm({
-    resolver: zodResolver(projectSchema),
-    defaultValues: EMPTY_FORM,
-  });
 
   const loadItems = async () => {
     setLoading(true);
     try {
-      const [projRes, skillsRes, catsRes] = await Promise.all([
+      const [projRes, skillsRes] = await Promise.all([
         portfolioService.listAdminCollection('projects', [
           Query.orderAsc('displayPriority'),
           Query.limit(100),
@@ -87,13 +66,9 @@ export default function AdminProjectsPage() {
         portfolioService
           .listAdminCollection('skills', [Query.orderAsc('displayOrder'), Query.limit(150)])
           .catch(() => ({ documents: [] })),
-        portfolioService
-          .listAdminCollection('skillCategories', [Query.orderAsc('displayOrder'), Query.limit(100)])
-          .catch(() => ({ documents: [] })),
       ]);
       setItems(projRes.documents);
       setSkills(skillsRes.documents);
-      setSkillCategories(catsRes.documents);
     } catch (err) {
       toast.error(getSafeErrorMessage(err, 'Failed to load projects'));
     } finally {
@@ -108,9 +83,17 @@ export default function AdminProjectsPage() {
   const skillMap = useMemo(() => buildSkillLookupMap(skills), [skills]);
   const allProjectTechnologies = useMemo(() => aggregateProjectTechnologies(items), [items]);
 
+  const categories = useMemo(
+    () => Array.from(new Set(items.map((p) => p.category).filter(Boolean))).sort(),
+    [items],
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return items.filter((p) => {
+    const list = items.filter((p) => {
+      if (statusFilter === 'published' && !p.isPublished) return false;
+      if (statusFilter === 'draft' && p.isPublished) return false;
+      if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
       if (
         selectedTechFilter !== 'all' &&
         !(p.technologies || []).some((t) => normalizeTechName(t) === selectedTechFilter)
@@ -121,124 +104,33 @@ export default function AdminProjectsPage() {
       return (
         p.title?.toLowerCase().includes(q) ||
         p.category?.toLowerCase().includes(q) ||
+        p.shortDescription?.toLowerCase().includes(q) ||
         (p.technologies || []).some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [items, search, selectedTechFilter]);
 
-  const openCreate = () => {
-    setEditing(null);
-    setSelectedTechnologies([]);
-    setThumbnailFileId('');
-    setScreenshotFileIds([]);
-    form.reset(EMPTY_FORM);
-    setModalOpen(true);
-  };
-
-  const openEdit = (proj) => {
-    const initialTechs = dedupeTechnologies(proj.technologies || []);
-    setEditing(proj);
-    setSelectedTechnologies(initialTechs);
-    setThumbnailFileId(proj.thumbnailFileId || '');
-    setScreenshotFileIds(Array.isArray(proj.screenshotFileIds) ? proj.screenshotFileIds : []);
-    form.reset({
-      title: proj.title || '',
-      slug: proj.slug || '',
-      shortDescription: proj.shortDescription || '',
-      fullDescription: proj.fullDescription || '',
-      category: proj.category || '',
-      projectType: proj.projectType || 'Individual',
-      technologiesText: initialTechs.join(', '),
-      responsibilitiesText: (proj.responsibilities || []).join('\n'),
-      keyFeaturesText: (proj.keyFeatures || []).join('\n'),
-      technicalChallenges: proj.technicalChallenges || '',
-      solutionsImplemented: proj.solutionsImplemented || '',
-      githubUrl: proj.githubUrl || '',
-      liveDemoUrl: proj.liveDemoUrl || '',
-      completionDate: proj.completionDate || '',
-      isFeatured: Boolean(proj.isFeatured),
-      isPublished: Boolean(proj.isPublished),
-      displayPriority: proj.displayPriority ?? 10,
-      seoTitle: proj.seoTitle || '',
-      seoDescription: proj.seoDescription || '',
+    return [...list].sort((a, b) => {
+      if (sortBy === 'updated') {
+        return Date.parse(b.$updatedAt || 0) - Date.parse(a.$updatedAt || 0);
+      }
+      if (sortBy === 'title') {
+        return String(a.title || '').localeCompare(String(b.title || ''));
+      }
+      return (a.displayPriority ?? 999) - (b.displayPriority ?? 999);
     });
-    setModalOpen(true);
-  };
+  }, [items, search, statusFilter, categoryFilter, selectedTechFilter, sortBy]);
 
-  const handleTechnologiesChange = (nextList) => {
-    const cleaned = dedupeTechnologies(nextList);
-    setSelectedTechnologies(cleaned);
-    form.setValue('technologiesText', cleaned.join(', '), { shouldDirty: true });
-  };
+  const hasActiveFilters =
+    search.trim() !== '' ||
+    statusFilter !== 'all' ||
+    categoryFilter !== 'all' ||
+    selectedTechFilter !== 'all';
 
-  const handleAddScreenshot = async (e) => {
-    const files = Array.from(e.target.files || []);
-    if (!files.length) return;
-    setUploadingShot(true);
-    try {
-      const uploadedIds = [];
-      for (const file of files) {
-        const res = await storageService.uploadFile(APPWRITE_CONFIG.buckets.projectScreenshots, file);
-        uploadedIds.push(res.fileId);
-      }
-      setScreenshotFileIds((prev) => [...prev, ...uploadedIds]);
-      toast.success(`Uploaded ${uploadedIds.length} screenshot(s)`);
-    } catch (err) {
-      toast.error(getSafeErrorMessage(err, 'Screenshot upload failed'));
-    } finally {
-      setUploadingShot(false);
-      e.target.value = '';
-    }
-  };
-
-  const handleRemoveScreenshot = async (fid) => {
-    try {
-      await storageService.deleteFile(APPWRITE_CONFIG.buckets.projectScreenshots, fid);
-    } catch {
-      // Ignore if file already missing
-    }
-    setScreenshotFileIds((prev) => prev.filter((id) => id !== fid));
-  };
-
-  const onSubmit = async (values) => {
-    const payload = {
-      title: values.title,
-      slug: values.slug,
-      shortDescription: values.shortDescription,
-      fullDescription: values.fullDescription,
-      thumbnailFileId,
-      screenshotFileIds,
-      technologies: dedupeTechnologies(selectedTechnologies),
-      category: values.category,
-      projectType: values.projectType,
-      responsibilities: parseListInput(values.responsibilitiesText, '\n'),
-      keyFeatures: parseListInput(values.keyFeaturesText, '\n'),
-      technicalChallenges: values.technicalChallenges,
-      solutionsImplemented: values.solutionsImplemented,
-      githubUrl: values.githubUrl,
-      liveDemoUrl: values.liveDemoUrl,
-      completionDate: values.completionDate,
-      isFeatured: values.isFeatured,
-      isPublished: values.isPublished,
-      displayPriority: values.displayPriority,
-      seoTitle: values.seoTitle,
-      seoDescription: values.seoDescription,
-    };
-
-    try {
-      if (editing) {
-        await portfolioService.updateAdminDocument('projects', editing.$id, payload);
-        toast.success('Project updated');
-      } else {
-        await portfolioService.createAdminDocument('projects', payload);
-        toast.success('Project created');
-      }
-      setModalOpen(false);
-      await loadItems();
-      await refresh();
-    } catch (err) {
-      toast.error(getSafeErrorMessage(err, 'Failed to save project'));
-    }
+  const resetFilters = () => {
+    setSearch('');
+    setStatusFilter('all');
+    setCategoryFilter('all');
+    setSelectedTechFilter('all');
   };
 
   const confirmDelete = async () => {
@@ -254,7 +146,7 @@ export default function AdminProjectsPage() {
         await storageService.deleteFile(APPWRITE_CONFIG.buckets.projectScreenshots, fid).catch(() => {});
       }
       await portfolioService.deleteAdminDocument('projects', deleteTarget.$id);
-      toast.success('Project deleted');
+      toast.success('Project deleted permanently');
       setDeleteTarget(null);
       await loadItems();
       await refresh();
@@ -265,55 +157,114 @@ export default function AdminProjectsPage() {
     }
   };
 
+  const publishedCount = items.filter((p) => p.isPublished).length;
+  const draftCount = Math.max(0, items.length - publishedCount);
+
   return (
     <div>
       <AdminPageHeader
-        title="Projects Manager"
-        description="Create, update, reorder, publish, and upload thumbnails & screenshots for portfolio projects."
+        eyebrow="Content Management"
+        title="Projects"
+        description="Manage portfolio case studies, rich-text narratives, media galleries, and custom per-project themes."
         actions={
-          <button
-            type="button"
-            onClick={openCreate}
-            className="btn-orange-pill inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold"
+          <Link
+            to="/admin/projects/new"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff5c00] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#e65300]"
           >
             <Plus className="h-4 w-4" />
-            Add Project
-          </button>
+            <span>Add Project</span>
+          </Link>
         }
       />
 
-      {/* Search Bar */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="relative w-full max-w-md">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search projects by title, category, or technology..."
-            className={`${adminInputClass} pl-10`}
-          />
+      {/* Filter, Search & Sort Controls */}
+      <div className="mb-5 space-y-3 rounded-xl border border-white/[0.08] bg-[#111117] p-4">
+        <div className="grid gap-3 md:grid-cols-12">
+          <div className="relative md:col-span-5">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search projects by title, category, or technology..."
+              aria-label="Search projects"
+              className={`${adminInputClass} pl-10`}
+            />
+          </div>
+
+          <div className="md:col-span-3">
+            <select
+              aria-label="Filter by category"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className={adminInputClass}
+            >
+              <option value="all" className="bg-[#14141c]">All Categories</option>
+              {categories.map((cat) => (
+                <option key={cat} value={cat} className="bg-[#14141c]">
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-4">
+            <div className="relative">
+              <ArrowUpDown className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+              <select
+                aria-label="Sort projects"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className={`${adminInputClass} pl-9`}
+              >
+                <option value="priority" className="bg-[#14141c]">Sort: Display Priority</option>
+                <option value="updated" className="bg-[#14141c]">Sort: Last Updated</option>
+                <option value="title" className="bg-[#14141c]">Sort: Title (A–Z)</option>
+              </select>
+            </div>
+          </div>
         </div>
-        {(search.trim() !== '' || selectedTechFilter !== 'all') && (
-          <button
-            type="button"
-            onClick={() => {
-              setSearch('');
-              setSelectedTechFilter('all');
-            }}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#ff8a47] hover:text-[#ff5c00]"
-          >
-            <X className="h-3.5 w-3.5" />
-            Reset filters ({filtered.length} of {items.length})
-          </button>
-        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { id: 'all', label: `All (${items.length})` },
+              { id: 'published', label: `Published (${publishedCount})` },
+              { id: 'draft', label: `Drafts (${draftCount})` },
+            ].map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setStatusFilter(st.id)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  statusFilter === st.id
+                    ? 'bg-white text-black'
+                    : 'border border-white/10 bg-[#16161f] text-zinc-400 hover:text-white'
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex items-center gap-1 text-xs font-medium text-[#ff8a47] hover:text-[#ff5c00]"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>Reset filters ({filtered.length} of {items.length})</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* All Technologies Used Across Projects Overview & Quick Filter */}
       {!loading && allProjectTechnologies.length > 0 && (
         <section
           aria-label="All technologies used in projects"
-          className="mb-6 rounded-2xl border border-white/[0.08] bg-[#101015] p-4 sm:p-5"
+          className="mb-6 rounded-xl border border-white/[0.08] bg-[#111117] p-4"
         >
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -329,14 +280,14 @@ export default function AdminProjectsPage() {
             <button
               type="button"
               onClick={() => setSelectedTechFilter('all')}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
                 selectedTechFilter === 'all'
                   ? 'border-[#ff5c00] bg-[#ff5c00] text-white'
-                  : 'border-white/10 bg-[#15151d] text-zinc-300 hover:border-white/25 hover:text-white'
+                  : 'border-white/10 bg-[#16161f] text-zinc-300 hover:border-white/25 hover:text-white'
               }`}
             >
               <span>All Projects</span>
-              <span className="rounded-full bg-black/25 px-1.5 py-0.5 text-[10px] leading-none">
+              <span className="rounded bg-black/25 px-1.5 py-0.5 text-[10px] leading-none">
                 {items.length}
               </span>
             </button>
@@ -350,10 +301,10 @@ export default function AdminProjectsPage() {
                   type="button"
                   onClick={() => setSelectedTechFilter(isActive ? 'all' : tech.key)}
                   title={`Used in: ${tech.projects.join(', ')}`}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-all ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-medium transition-all ${
                     isActive
-                      ? 'border-[#ff5c00] bg-[#ff5c00]/20 text-white shadow-[0_0_16px_-6px_rgba(255,92,0,0.75)]'
-                      : 'border-white/10 bg-[#15151d] text-zinc-200 hover:border-[#ff5c00]/45 hover:text-white'
+                      ? 'border-[#ff5c00] bg-[#ff5c00]/20 text-white'
+                      : 'border-white/10 bg-[#16161f] text-zinc-200 hover:border-[#ff5c00]/45 hover:text-white'
                   }`}
                 >
                   <TechLogo
@@ -364,7 +315,7 @@ export default function AdminProjectsPage() {
                     className="h-3.5 w-3.5 shrink-0"
                   />
                   <span>{tech.name}</span>
-                  <span className="rounded-full bg-white/[0.08] px-1.5 py-0.5 text-[10px] leading-none text-zinc-300">
+                  <span className="rounded bg-white/[0.08] px-1.5 py-0.5 text-[10px] leading-none text-zinc-300">
                     {tech.count}
                   </span>
                 </button>
@@ -374,267 +325,199 @@ export default function AdminProjectsPage() {
         </section>
       )}
 
+      {/* Visual Thumbnail Card Grid */}
       {loading ? (
         <AdminLoadingState label="Loading projects..." />
       ) : filtered.length > 0 ? (
-        <div className="grid gap-4">
+        <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
           {filtered.map((proj) => {
             const projTechs = dedupeTechnologies(proj.technologies || []);
+            const theme = resolveProjectTheme(proj);
+            const thumbUrl = proj.thumbnailFileId
+              ? storageService.getFileViewUrl(APPWRITE_CONFIG.buckets.projectThumbnails, proj.thumbnailFileId)
+              : '';
+            const editPath = `/admin/projects/${proj.$id}/edit`;
+
             return (
-              <div
+              <article
                 key={proj.$id}
-                className="flex flex-col justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#101015] p-4 sm:flex-row sm:items-start sm:p-5"
+                className="group flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#111117] transition-all hover:border-white/20"
               >
-                <div className="flex min-w-0 flex-1 items-start gap-3.5 sm:gap-4">
-                  {proj.thumbnailFileId ? (
+                {/* Clickable Large Thumbnail Area */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => navigate(editPath)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      navigate(editPath);
+                    }
+                  }}
+                  aria-label={`Edit ${proj.title}`}
+                  className="relative aspect-[16/10] w-full cursor-pointer overflow-hidden border-b border-white/[0.06] bg-[#0c0c11]"
+                >
+                  {thumbUrl ? (
                     <img
-                      src={storageService.getFileViewUrl(APPWRITE_CONFIG.buckets.projectThumbnails, proj.thumbnailFileId)}
+                      src={thumbUrl}
                       alt={proj.title}
-                      className="h-16 w-24 shrink-0 rounded-xl border border-white/10 object-cover"
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                     />
                   ) : (
-                    <div className="flex h-16 w-24 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#16161d] text-[10px] text-zinc-500">
-                      No Image
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-zinc-500">
+                      <FolderKanban className="h-7 w-7 opacity-40" />
+                      <span className="text-xs">No thumbnail uploaded</span>
                     </div>
                   )}
 
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="text-base font-bold text-white">{proj.title}</h2>
-                      {proj.isFeatured && (
-                        <AdminBadge variant="orange">
-                          <Star className="mr-1 h-3 w-3 fill-current" />
-                          Featured
-                        </AdminBadge>
-                      )}
-                      <AdminBadge variant={proj.isPublished ? 'green' : 'default'}>
-                        {proj.isPublished ? 'Published' : 'Draft'}
+                  {/* Top Badges */}
+                  <div className="absolute left-3 top-3 flex flex-wrap items-center gap-1.5">
+                    <AdminBadge variant={proj.isPublished ? 'green' : 'amber'}>
+                      {proj.isPublished ? 'Published' : 'Draft'}
+                    </AdminBadge>
+                    {proj.isFeatured && (
+                      <AdminBadge variant="orange">
+                        <Star className="mr-1 h-2.5 w-2.5 fill-current" />
+                        Featured
                       </AdminBadge>
-                      <AdminBadge>Priority #{proj.displayPriority ?? 0}</AdminBadge>
-                    </div>
-                    <p className="mt-1 line-clamp-1 text-xs text-zinc-400">{proj.shortDescription}</p>
-                    <p className="mt-1.5 truncate text-[11px] text-zinc-500">
-                      {proj.category} · {proj.projectType} · /projects/{proj.slug}
-                    </p>
-
-                    {projTechs.length > 0 && (
-                      <div className="mt-3 flex flex-wrap gap-1.5" aria-label={`${proj.title} technologies`}>
-                        {projTechs.map((tech) => {
-                          const meta = getSkillMeta(skillMap, tech);
-                          return (
-                            <TechBadge
-                              key={tech}
-                              name={tech}
-                              iconKey={meta?.iconKey}
-                              iconUrl={meta?.iconUrl}
-                              categorySlug={meta?.categorySlug}
-                            />
-                          );
-                        })}
-                      </div>
                     )}
+                  </div>
+
+                  {/* Theme Swatch Pill */}
+                  <div
+                    title={`Theme: Primary ${theme.primary}, Surface ${theme.surface}`}
+                    className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-2.5 py-1 text-[10px] font-medium text-zinc-200 backdrop-blur-md"
+                  >
+                    <Palette className="h-3 w-3 text-zinc-400" />
+                    <span
+                      className="h-2.5 w-2.5 rounded-full border border-white/30"
+                      style={{ backgroundColor: theme.primary }}
+                    />
+                    <span
+                      className="h-2.5 w-2.5 rounded-full border border-white/30"
+                      style={{ backgroundColor: theme.secondary }}
+                    />
+                    <span
+                      className="h-2.5 w-2.5 rounded-full border border-white/30"
+                      style={{ backgroundColor: theme.surface }}
+                    />
                   </div>
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => openEdit(proj)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#17171f] px-3 py-2 text-xs font-medium text-zinc-200 hover:border-[#ff5c00]"
-                  >
-                    <Edit2 className="h-3.5 w-3.5" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(proj)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/25 bg-red-950/30 px-3 py-2 text-xs font-medium text-red-300 hover:bg-red-950/60"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Delete
-                  </button>
+                {/* Card Body */}
+                <div className="flex flex-1 flex-col p-4">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                    <span className="font-medium text-zinc-300">{proj.category}</span>
+                    <span className="font-mono text-zinc-500">Priority #{proj.displayPriority ?? 0}</span>
+                  </div>
+
+                  <Link to={editPath} className="mt-1.5 block">
+                    <h2 className="text-base font-semibold text-white transition-colors group-hover:text-[#ff8a47]">
+                      {proj.title}
+                    </h2>
+                  </Link>
+
+                  <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-zinc-400">
+                    {proj.shortDescription}
+                  </p>
+
+                  {projTechs.length > 0 && (
+                    <div
+                      className="mt-3.5 flex flex-wrap gap-1.5"
+                      aria-label={`${proj.title} technologies`}
+                    >
+                      {projTechs.map((tech) => {
+                        const meta = getSkillMeta(skillMap, tech);
+                        return (
+                          <TechBadge
+                            key={tech}
+                            name={tech}
+                            iconKey={meta?.iconKey}
+                            iconUrl={meta?.iconUrl}
+                            categorySlug={meta?.categorySlug}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Footer Metadata & Clear Actions */}
+                  <div className="mt-auto pt-4">
+                    <div className="mb-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3 text-[11px] text-zinc-500">
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar className="h-3 w-3" />
+                        Updated {proj.$updatedAt ? formatFullDate(proj.$updatedAt) : 'recently'}
+                      </span>
+                      <span className="truncate font-mono">/projects/{proj.slug}</span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <Link
+                        to={editPath}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-[#181822] px-3 py-2 text-xs font-medium text-white transition-colors hover:border-[#ff5c00] hover:bg-[#1e1e2b]"
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                        <span>Edit</span>
+                      </Link>
+
+                      {proj.isPublished && proj.slug && (
+                        <a
+                          href={`/projects/${proj.slug}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-[#15151e] px-3 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-white/25 hover:text-white"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>Preview</span>
+                        </a>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(proj)}
+                        aria-label={`Delete ${proj.title}`}
+                        className="inline-flex items-center justify-center rounded-lg border border-red-500/25 bg-red-950/30 p-2 text-red-300 transition-colors hover:bg-red-950/60"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
-      ) : null}
-
-      {/* Project Form Modal */}
-      <AdminModal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editing ? `Edit Project: ${editing.title}` : 'Create New Project'}
-        maxWidth="max-w-3xl"
-      >
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <AdminField label="Project Title" htmlFor="p-title" required error={form.formState.errors.title?.message}>
-              <input
-                id="p-title"
-                className={adminInputClass}
-                {...form.register('title', {
-                  onChange: (e) => {
-                    if (!editing) {
-                      form.setValue('slug', slugify(e.target.value));
-                    }
-                  },
-                })}
-              />
-            </AdminField>
-
-            <AdminField label="URL Slug" htmlFor="p-slug" required error={form.formState.errors.slug?.message}>
-              <input id="p-slug" className={adminInputClass} {...form.register('slug')} />
-            </AdminField>
-
-            <AdminField label="Category" htmlFor="p-category" required error={form.formState.errors.category?.message}>
-              <input id="p-category" className={adminInputClass} {...form.register('category')} placeholder="AI & EdTech" />
-            </AdminField>
-
-            <AdminField label="Project Type" htmlFor="p-type">
-              <select id="p-type" className={adminInputClass} {...form.register('projectType')}>
-                <option value="Individual" className="bg-[#111116]">Individual</option>
-                <option value="Group" className="bg-[#111116]">Group</option>
-              </select>
-            </AdminField>
-
-            <AdminField label="Completion Date (YYYY-MM)" htmlFor="p-date">
-              <input id="p-date" className={adminInputClass} {...form.register('completionDate')} placeholder="2026-01" />
-            </AdminField>
-
-            <AdminField label="Display Priority (lower = first)" htmlFor="p-priority">
-              <input id="p-priority" type="number" className={adminInputClass} {...form.register('displayPriority')} />
-            </AdminField>
-          </div>
-
-          <AdminField label="Short Description" htmlFor="p-short" required error={form.formState.errors.shortDescription?.message}>
-            <textarea id="p-short" rows={2} className={adminInputClass} {...form.register('shortDescription')} />
-          </AdminField>
-
-          <AdminField label="Full Description / Case Study Narrative" htmlFor="p-full">
-            <textarea id="p-full" rows={4} className={adminInputClass} {...form.register('fullDescription')} />
-          </AdminField>
-
-          <SkillTechPicker
-            id="p-techs"
-            label="Technology Stack"
-            skills={skills}
-            categories={skillCategories}
-            value={selectedTechnologies}
-            onChange={handleTechnologiesChange}
-            hint="Click skills from your Skills manager to add/remove them, or enter a custom technology."
-          />
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <AdminField label="Key Features (one per line)" htmlFor="p-features">
-              <textarea id="p-features" rows={4} className={adminInputClass} {...form.register('keyFeaturesText')} />
-            </AdminField>
-            <AdminField label="My Responsibilities (one per line)" htmlFor="p-resp">
-              <textarea id="p-resp" rows={4} className={adminInputClass} {...form.register('responsibilitiesText')} />
-            </AdminField>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <AdminField label="Technical Challenges" htmlFor="p-chal">
-              <textarea id="p-chal" rows={3} className={adminInputClass} {...form.register('technicalChallenges')} />
-            </AdminField>
-            <AdminField label="Solutions Implemented" htmlFor="p-sol">
-              <textarea id="p-sol" rows={3} className={adminInputClass} {...form.register('solutionsImplemented')} />
-            </AdminField>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <AdminField label="GitHub Repository URL" htmlFor="p-gh" error={form.formState.errors.githubUrl?.message}>
-              <input id="p-gh" className={adminInputClass} {...form.register('githubUrl')} placeholder="https://github.com/..." />
-            </AdminField>
-            <AdminField label="Live Demo URL" htmlFor="p-demo" error={form.formState.errors.liveDemoUrl?.message}>
-              <input id="p-demo" className={adminInputClass} {...form.register('liveDemoUrl')} placeholder="https://..." />
-            </AdminField>
-          </div>
-
-          <FileUploadField
-            label="Project Thumbnail"
-            bucketId={APPWRITE_CONFIG.buckets.projectThumbnails}
-            fileId={thumbnailFileId}
-            onUploaded={(fid) => setThumbnailFileId(fid)}
-            onRemove={() => setThumbnailFileId('')}
-          />
-
-          {/* Multi-Screenshot Uploader */}
-          <div>
-            <p className="mb-1.5 text-xs font-medium text-zinc-300">Project Screenshots ({screenshotFileIds.length})</p>
-            <div className="rounded-xl border border-white/10 bg-[#14141b] p-3.5">
-              <div className="flex flex-wrap gap-3">
-                {screenshotFileIds.map((fid) => (
-                  <div key={fid} className="relative">
-                    <img
-                      src={storageService.getFileViewUrl(APPWRITE_CONFIG.buckets.projectScreenshots, fid)}
-                      alt="Project screenshot"
-                      className="h-16 w-24 rounded-lg border border-white/10 object-cover"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveScreenshot(fid)}
-                      aria-label="Remove screenshot"
-                      className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-white"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
-                <label className="flex h-16 cursor-pointer items-center gap-1.5 rounded-lg border border-dashed border-white/20 px-4 text-xs text-zinc-300 hover:border-[#ff5c00]">
-                  <Upload className="h-3.5 w-3.5 text-[#ff5c00]" />
-                  <span>{uploadingShot ? 'Uploading...' : 'Add Screenshots'}</span>
-                  <input type="file" multiple accept="image/*" onChange={handleAddScreenshot} className="hidden" />
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <AdminField label="SEO Title Override" htmlFor="p-seo-t">
-              <input id="p-seo-t" className={adminInputClass} {...form.register('seoTitle')} />
-            </AdminField>
-            <AdminField label="SEO Meta Description Override" htmlFor="p-seo-d">
-              <input id="p-seo-d" className={adminInputClass} {...form.register('seoDescription')} />
-            </AdminField>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <AdminToggle
-              id="p-featured"
-              label="Featured Project"
-              description="Appears in the homepage studio carousel."
-              checked={form.watch('isFeatured')}
-              onChange={(v) => form.setValue('isFeatured', v)}
-            />
-            <AdminToggle
-              id="p-published"
-              label="Published"
-              description="Visible on the public website."
-              checked={form.watch('isPublished')}
-              onChange={(v) => form.setValue('isPublished', v)}
-            />
-          </div>
-
-          <div className="flex justify-end gap-2.5 border-t border-white/[0.08] pt-4">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-xl border border-white/10 bg-[#181820] px-4 py-2 text-xs font-medium text-zinc-300"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={form.formState.isSubmitting}
-              className="btn-orange-pill rounded-xl px-6 py-2 text-xs font-semibold disabled:opacity-60"
-            >
-              {form.formState.isSubmitting ? 'Saving...' : editing ? 'Update Project' : 'Create Project'}
-            </button>
-          </div>
-        </form>
-      </AdminModal>
+      ) : (
+        <AdminEmptyState
+          icon={FolderKanban}
+          title={hasActiveFilters ? 'No matching projects' : 'No projects yet'}
+          description={
+            hasActiveFilters
+              ? 'Try clearing your search or filter criteria.'
+              : 'Create your first portfolio project with rich descriptions, galleries, and custom themes.'
+          }
+          action={
+            hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="rounded-lg border border-white/12 bg-[#181822] px-4 py-2 text-xs font-medium text-white hover:border-[#ff5c00]"
+              >
+                Reset Filters
+              </button>
+            ) : (
+              <Link
+                to="/admin/projects/new"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff5c00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#e65300]"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Create First Project</span>
+              </Link>
+            )
+          }
+        />
+      )}
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
@@ -647,4 +530,3 @@ export default function AdminProjectsPage() {
     </div>
   );
 }
-

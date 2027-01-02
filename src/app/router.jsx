@@ -27,6 +27,7 @@ const AdminHeroPage = lazy(() => import('@/pages/admin/AdminHeroPage'));
 const AdminAboutPage = lazy(() => import('@/pages/admin/AdminAboutPage'));
 const AdminSkillsPage = lazy(() => import('@/pages/admin/AdminSkillsPage'));
 const AdminProjectsPage = lazy(() => import('@/pages/admin/AdminProjectsPage'));
+const AdminProjectEditorPage = lazy(() => import('@/pages/admin/AdminProjectEditorPage'));
 const AdminExperiencePage = lazy(() => import('@/pages/admin/AdminExperiencePage'));
 const AdminEducationPage = lazy(() => import('@/pages/admin/AdminEducationPage'));
 const AdminCertificationsPage = lazy(() => import('@/pages/admin/AdminCertificationsPage'));
@@ -79,6 +80,8 @@ function AdminSubRoutes({ location }) {
         <Route path="about" element={<AdminAboutPage />} />
         <Route path="skills" element={<AdminSkillsPage />} />
         <Route path="projects" element={<AdminProjectsPage />} />
+        <Route path="projects/new" element={<AdminProjectEditorPage />} />
+        <Route path="projects/:id/edit" element={<AdminProjectEditorPage />} />
         <Route path="experience" element={<AdminExperiencePage />} />
         <Route path="education" element={<AdminEducationPage />} />
         <Route path="certifications" element={<AdminCertificationsPage />} />

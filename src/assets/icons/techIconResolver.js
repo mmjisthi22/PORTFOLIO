@@ -4,6 +4,7 @@
  */
 
 export const TECH_ICON_KEYS = [
+  'adobexd',
   'android',
   'angular',
   'appwrite',
@@ -12,12 +13,18 @@ export const TECH_ICON_KEYS = [
   'bootstrap',
   'c',
   'claude',
+  'codereview',
+  'communication',
   'cpp',
   'csharp',
   'css3',
   'dart',
+  'debugging',
   'django',
   'docker',
+  'documentation',
+  'dsa',
+  'expo',
   'express',
   'fastapi',
   'figma',
@@ -48,28 +55,34 @@ export const TECH_ICON_KEYS = [
   'nextjs',
   'nodejs',
   'npm',
+  'oop',
   'openai',
   'php',
   'postgresql',
   'postman',
   'prisma',
+  'problemsolving',
   'python',
   'pytorch',
   'react',
   'redis',
+  'responsivedesign',
   'restapi',
   'rust',
   'sass',
+  'shadcn',
   'springboot',
   'sqlite',
   'supabase',
   'svelte',
   'swift',
   'tailwindcss',
+  'tdd',
   'tensorflow',
   'threejs',
   'typescript',
   'vercel',
+  'visualstudio',
   'vite',
   'vitest',
   'vscode',
@@ -129,6 +142,8 @@ const ALIAS_MAP = {
   spring: 'springboot',
   k8s: 'kubernetes',
   'amazon web services': 'aws',
+  'openai api': 'openai',
+  'gemini api': 'gemini',
   'google gemini': 'gemini',
   'claude code': 'claude',
   'anthropic claude': 'claude',
@@ -136,6 +151,24 @@ const ALIAS_MAP = {
   'socket.io': 'websocket',
   oauth: 'jwt',
   authentication: 'jwt',
+  'shadcn ui': 'shadcn',
+  'shadcn/ui': 'shadcn',
+  'responsive design': 'responsivedesign',
+  'adobe xd': 'adobexd',
+  'visual studio': 'visualstudio',
+  'data structures & algorithms': 'dsa',
+  'data structures and algorithms': 'dsa',
+  'oop (object-oriented programming)': 'oop',
+  'object-oriented programming': 'oop',
+  'tdd (test-driven development)': 'tdd',
+  'test-driven development': 'tdd',
+  'problem solving': 'problemsolving',
+  debugging: 'debugging',
+  'technical documentation': 'documentation',
+  'code reviews': 'codereview',
+  'code review': 'codereview',
+  'cross-functional communication': 'communication',
+  communication: 'communication',
 };
 
 /**
@@ -155,6 +188,21 @@ export function resolveTechIconKey(name = '', iconKey = '') {
   }
 
   const combined = `${iconKey} ${name}`.toLowerCase();
+  if (/openai|chatgpt/.test(combined)) return 'openai';
+  if (/gemini/.test(combined)) return 'gemini';
+  if (/expo/.test(combined)) return 'expo';
+  if (/shadcn/.test(combined)) return 'shadcn';
+  if (/responsive/.test(combined)) return 'responsivedesign';
+  if (/adobe\s*xd/.test(combined)) return 'adobexd';
+  if (/visual studio(?!\s*code)/.test(combined)) return 'visualstudio';
+  if (/data structure|algorithm|\bdsa\b/.test(combined)) return 'dsa';
+  if (/\boop\b|object[- ]oriented/.test(combined)) return 'oop';
+  if (/\btdd\b|test[- ]driven/.test(combined)) return 'tdd';
+  if (/problem solving/.test(combined)) return 'problemsolving';
+  if (/debug/.test(combined)) return 'debugging';
+  if (/documentation|\bdocs\b/.test(combined)) return 'documentation';
+  if (/code review/.test(combined)) return 'codereview';
+  if (/communication/.test(combined)) return 'communication';
   if (/\brest\b|restful|\bapi\b/.test(combined)) return 'restapi';
   if (/agile|architecture|design pattern/.test(combined)) return 'architecture';
   if (/react/.test(combined)) return 'react';

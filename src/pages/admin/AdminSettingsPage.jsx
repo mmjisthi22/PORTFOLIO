@@ -165,7 +165,8 @@ export default function AdminSettingsPage() {
   return (
     <div>
       <AdminPageHeader
-        title="Settings & SEO Configuration"
+        eyebrow="Appearance & System"
+        title="Settings & SEO"
         description="Toggle website modules and sections dynamically, and configure global and page-specific SEO metadata."
       />
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Edit2, Plus, Trash2 } from 'lucide-react';
+import { Edit2, Plus, Save, Share2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Query } from 'appwrite';
 import { portfolioService } from '@/services/appwrite/portfolioService';
@@ -11,9 +11,11 @@ import { getSafeErrorMessage } from '@/utils/security';
 import { SocialIcon } from '@/components/common/SocialIcon';
 import {
   AdminBadge,
+  AdminCard,
+  AdminEditorHeader,
+  AdminEmptyState,
   AdminField,
   AdminLoadingState,
-  AdminModal,
   AdminPageHeader,
   AdminToggle,
   ConfirmDialog,
@@ -47,7 +49,7 @@ export default function AdminSocialLinksPage() {
   const { refresh } = usePortfolio();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [modalOpen, setModalOpen] = useState(false);
+  const [editorMode, setEditorMode] = useState(false);
   const [editing, setEditing] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -79,7 +81,7 @@ export default function AdminSocialLinksPage() {
   const openCreate = () => {
     setEditing(null);
     form.reset({ platform: '', label: '', url: '', iconKey: 'github', displayOrder: items.length + 1, isVisible: true });
-    setModalOpen(true);
+    setEditorMode(true);
   };
 
   const openEdit = (doc) => {
@@ -92,7 +94,7 @@ export default function AdminSocialLinksPage() {
       displayOrder: doc.displayOrder ?? 0,
       isVisible: Boolean(doc.isVisible),
     });
-    setModalOpen(true);
+    setEditorMode(true);
   };
 
   const onSubmit = async (values) => {
@@ -104,7 +106,7 @@ export default function AdminSocialLinksPage() {
         await portfolioService.createAdminDocument('socialLinks', values);
         toast.success('Social link added');
       }
-      setModalOpen(false);
+      setEditorMode(false);
       await load();
       await refresh();
     } catch (err) {
@@ -128,14 +130,90 @@ export default function AdminSocialLinksPage() {
     }
   };
 
+  if (editorMode) {
+    return (
+      <div className="pb-10">
+        <AdminEditorHeader
+          title={editing ? `Edit: ${editing.label || editing.platform}` : 'Add Social Link'}
+          subtitle="Configure public profile links displayed in the Hero, Contact section, and Footer."
+          backLabel="Social Links"
+          onBack={() => setEditorMode(false)}
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={() => setEditorMode(false)}
+                className="rounded-lg border border-white/10 bg-[#15151e] px-3.5 py-2 text-xs font-medium text-zinc-300 hover:border-white/25 hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={form.formState.isSubmitting}
+                onClick={form.handleSubmit(onSubmit)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff5c00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#e65300] disabled:opacity-60"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>{form.formState.isSubmitting ? 'Saving...' : 'Save Link'}</span>
+              </button>
+            </>
+          }
+        />
+
+        <form onSubmit={form.handleSubmit(onSubmit)}>
+          <AdminCard title="Profile Link Configuration">
+            <div className="grid gap-5 sm:grid-cols-2">
+              <AdminField label="Platform" htmlFor="s-plat" required error={form.formState.errors.platform?.message}>
+                <input id="s-plat" className={adminInputClass} {...form.register('platform')} placeholder="GitHub" />
+              </AdminField>
+              <AdminField label="Display Label" htmlFor="s-lbl" required error={form.formState.errors.label?.message}>
+                <input id="s-lbl" className={adminInputClass} {...form.register('label')} placeholder="GitHub" />
+              </AdminField>
+              <AdminField label="Icon" htmlFor="s-ico">
+                <select id="s-ico" className={adminInputClass} {...form.register('iconKey')}>
+                  {ICON_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt} className="bg-[#14141c]">{opt}</option>
+                  ))}
+                </select>
+              </AdminField>
+              <AdminField label="Display Order" htmlFor="s-ord">
+                <input id="s-ord" type="number" className={adminInputClass} {...form.register('displayOrder')} />
+              </AdminField>
+            </div>
+
+            <div className="mt-5 space-y-4">
+              <AdminField label="Profile URL (https:// or mailto:)" htmlFor="s-url" required error={form.formState.errors.url?.message}>
+                <input id="s-url" className={adminInputClass} {...form.register('url')} placeholder="https://github.com/username" />
+              </AdminField>
+
+              <AdminToggle
+                id="s-vis"
+                label="Visible on Public Site"
+                description="Display this link across the Hero, Contact card, and Footer."
+                checked={form.watch('isVisible')}
+                onChange={(v) => form.setValue('isVisible', v)}
+              />
+            </div>
+          </AdminCard>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div>
       <AdminPageHeader
+        eyebrow="Contact & Identity"
         title="Social Links"
         description="Manage GitHub, LinkedIn, Email, and networking profile links displayed across the portfolio."
         actions={
-          <button type="button" onClick={openCreate} className="btn-orange-pill inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold">
-            <Plus className="h-4 w-4" /> Add Social Link
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff5c00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#e65300]"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add Social Link</span>
           </button>
         }
       />
@@ -145,67 +223,69 @@ export default function AdminSocialLinksPage() {
       ) : items.length > 0 ? (
         <div className="space-y-3">
           {items.map((item) => (
-            <div key={item.$id} className="flex flex-col justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#101015] p-4 sm:flex-row sm:items-center">
-              <div className="flex min-w-0 flex-1 items-center gap-3.5 overflow-hidden">
+            <div
+              key={item.$id}
+              className="group flex flex-col justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#111117] p-4 transition-colors hover:border-white/20 sm:flex-row sm:items-center"
+            >
+              <button
+                type="button"
+                onClick={() => openEdit(item)}
+                className="flex min-w-0 flex-1 items-center gap-3.5 overflow-hidden text-left"
+              >
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#ff5c00]/15 text-[#ff5c00]">
                   <SocialIcon iconKey={item.iconKey} platform={item.platform} className="h-4 w-4" />
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="truncate text-sm font-bold text-white">{item.label || item.platform}</p>
-                    <AdminBadge variant={item.isVisible ? 'green' : 'default'}>
+                    <p className="truncate text-sm font-semibold text-white transition-colors group-hover:text-[#ff8a47]">
+                      {item.label || item.platform}
+                    </p>
+                    <AdminBadge variant={item.isVisible ? 'green' : 'amber'}>
                       {item.isVisible ? 'Visible' : 'Hidden'}
                     </AdminBadge>
                   </div>
                   <p className="truncate text-xs text-zinc-400">{item.url}</p>
                 </div>
-              </div>
+              </button>
 
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <button type="button" onClick={() => openEdit(item)} className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#17171f] px-3 py-1.5 text-xs text-zinc-200 hover:border-[#ff5c00]">
-                  <Edit2 className="h-3.5 w-3.5" /> Edit
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openEdit(item)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-[#181822] px-3 py-2 text-xs font-medium text-white hover:border-[#ff5c00]"
+                >
+                  <Edit2 className="h-3.5 w-3.5" />
+                  <span>Edit</span>
                 </button>
-                <button type="button" onClick={() => setDeleteTarget(item)} className="inline-flex items-center gap-1 rounded-xl border border-red-500/25 bg-red-950/30 px-3 py-1.5 text-xs text-red-300">
-                  <Trash2 className="h-3.5 w-3.5" /> Delete
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(item)}
+                  aria-label={`Delete ${item.label || item.platform}`}
+                  className="inline-flex items-center rounded-lg border border-red-500/25 bg-red-950/30 p-2 text-red-300 hover:bg-red-950/60"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
           ))}
         </div>
-      ) : null}
-
-      <AdminModal open={modalOpen} onClose={() => setModalOpen(false)} title={editing ? 'Edit Social Link' : 'Add Social Link'}>
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <AdminField label="Platform" htmlFor="s-plat" required error={form.formState.errors.platform?.message}>
-              <input id="s-plat" className={adminInputClass} {...form.register('platform')} placeholder="GitHub" />
-            </AdminField>
-            <AdminField label="Display Label" htmlFor="s-lbl" required error={form.formState.errors.label?.message}>
-              <input id="s-lbl" className={adminInputClass} {...form.register('label')} placeholder="GitHub" />
-            </AdminField>
-          </div>
-          <AdminField label="Profile URL (https:// or mailto:)" htmlFor="s-url" required error={form.formState.errors.url?.message}>
-            <input id="s-url" className={adminInputClass} {...form.register('url')} placeholder="https://github.com/username" />
-          </AdminField>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <AdminField label="Icon" htmlFor="s-ico">
-              <select id="s-ico" className={adminInputClass} {...form.register('iconKey')}>
-                {ICON_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt} className="bg-[#111116]">{opt}</option>
-                ))}
-              </select>
-            </AdminField>
-            <AdminField label="Display Order" htmlFor="s-ord">
-              <input id="s-ord" type="number" className={adminInputClass} {...form.register('displayOrder')} />
-            </AdminField>
-          </div>
-          <AdminToggle id="s-vis" label="Visible on Public Site" checked={form.watch('isVisible')} onChange={(v) => form.setValue('isVisible', v)} />
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setModalOpen(false)} className="rounded-xl border border-white/10 px-4 py-2 text-xs text-zinc-300">Cancel</button>
-            <button type="submit" disabled={form.formState.isSubmitting} className="btn-orange-pill rounded-xl px-5 py-2 text-xs font-semibold">Save</button>
-          </div>
-        </form>
-      </AdminModal>
+      ) : (
+        <AdminEmptyState
+          icon={Share2}
+          title="No social links configured"
+          description="Add GitHub, LinkedIn, or other developer profiles."
+          action={
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff5c00] px-4 py-2 text-xs font-semibold text-white hover:bg-[#e65300]"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add Social Link</span>
+            </button>
+          }
+        />
+      )}
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
@@ -218,4 +298,3 @@ export default function AdminSocialLinksPage() {
     </div>
   );
 }
-

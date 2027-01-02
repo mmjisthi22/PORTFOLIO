@@ -50,6 +50,16 @@ export default defineConfig({
           if (normId.includes('/node_modules/dompurify/')) {
             return undefined;
           }
+          if (
+            normId.includes('/node_modules/@tiptap/') ||
+            normId.includes('/node_modules/prosemirror') ||
+            normId.includes('/node_modules/orderedmap/') ||
+            normId.includes('/node_modules/rope-sequence/') ||
+            normId.includes('/node_modules/w3c-keyname/') ||
+            normId.includes('/node_modules/linkifyjs/')
+          ) {
+            return undefined;
+          }
           return 'vendor-misc';
         },
       },

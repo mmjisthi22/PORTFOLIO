@@ -98,7 +98,8 @@ export default function AdminHeroPage() {
   return (
     <div>
       <AdminPageHeader
-        title="Hero Section"
+        eyebrow="Appearance & System"
+        title="Website Appearance & Hero"
         description="Customize the giant split backdrop typography, cutout portrait, opening headline, and hero CTAs."
       />
 

@@ -131,6 +131,7 @@ export const COLLECTIONS_SCHEMA = [
       { type: 'integer', key: 'displayPriority', required: false, default: 100, min: 0, max: 9999 },
       { type: 'string', key: 'seoTitle', size: 160, required: false, default: '' },
       { type: 'string', key: 'seoDescription', size: 320, required: false, default: '' },
+      { type: 'string', key: 'themeConfig', size: 2000, required: false, default: '' },
     ],
     indexes: [
       { key: 'idx_projects_slug', type: 'unique', attributes: ['slug'] },

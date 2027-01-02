@@ -86,7 +86,8 @@ export default function AdminAboutPage() {
   return (
     <div>
       <AdminPageHeader
-        title="About Section"
+        eyebrow="Content Management"
+        title="About Me"
         description="Edit your professional narrative, background, career objectives, strengths, and problem-solving approach."
       />
 

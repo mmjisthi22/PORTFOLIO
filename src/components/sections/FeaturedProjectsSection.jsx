@@ -8,6 +8,11 @@ import { TechBadge } from '@/assets/icons/TechIcons';
 import { buildSkillLookupMap, dedupeTechnologies, getSkillMeta } from '@/utils/skillLookup';
 import { padIndex } from '@/utils/formatters';
 import { sanitizeProjectUrl } from '@/utils/security';
+import {
+  extractProjectThemeFromImage,
+  projectThemeToCssVars,
+  resolveProjectTheme,
+} from '@/utils/projectTheme';
 import { gsap, prefersReducedMotion } from '@/components/animations/gsapConfig';
 
 export function FeaturedProjectsSection() {
@@ -60,12 +65,18 @@ export function FeaturedProjectsSection() {
 
   const githubHref = sanitizeProjectUrl(activeProject.githubUrl, 'github');
   const demoHref = sanitizeProjectUrl(activeProject.liveDemoUrl, 'demo');
+  const activeTheme = resolveProjectTheme(activeProject);
+  const activeThemeVars = projectThemeToCssVars(activeTheme);
 
   return (
     <SectionBlock id="projects">
       <ScrollReveal>
-        {/* Interactive Studio Showcase Frame matching Reference Image 5 */}
-        <div ref={stageRef} className="editorial-frame surface-studio-grid p-6 sm:p-8 lg:p-10 xl:p-12">
+        {/* Interactive Studio Showcase Frame */}
+        <div
+          ref={stageRef}
+          style={activeThemeVars}
+          className="editorial-frame surface-studio-grid p-6 sm:p-8 lg:p-10 xl:p-12"
+        >
           {/* Top Bar: Left Eyebrow + Title | Right Concise Description */}
           <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-start lg:gap-6">
             <div className="min-w-0">
@@ -242,23 +253,31 @@ export function FeaturedProjectsSection() {
           {projects.slice(0, 4).map((project) => {
             const cardGithubHref = sanitizeProjectUrl(project.githubUrl, 'github');
             const cardDemoHref = sanitizeProjectUrl(project.liveDemoUrl, 'demo');
+            const cardTheme = resolveProjectTheme(project);
+            const cardVars = projectThemeToCssVars(cardTheme);
 
             return (
               <article
                 key={project.$id || project.slug}
-                className="project-card-clean ui-card-interactive group flex min-w-0 flex-col rounded-3xl border border-white/[0.1] bg-[#101015]/95 p-5 transition-colors hover:border-[#ff5c00]/35 sm:p-6"
+                style={cardVars}
+                onMouseEnter={() => {
+                  if (!cardTheme.isConfigured && project.thumbnailUrl) {
+                    extractProjectThemeFromImage(project.thumbnailUrl);
+                  }
+                }}
+                className="project-card-clean project-card-themed group flex min-w-0 flex-col rounded-2xl p-4 sm:p-5"
               >
-                {/* Clean Large Unobstructed Screenshot Container */}
+                {/* Clean Large Unobstructed 16:9 Project Showcase Card */}
                 <Link
                   to={`/projects/${project.slug}`}
                   aria-label={`View ${project.title} case study`}
-                  className="block overflow-hidden rounded-2xl border border-white/12 bg-[#0d0d11] transition-colors duration-200 group-hover:border-[#ff5c00]/40"
+                  className="project-card-thumb block overflow-hidden rounded-xl border border-white/10 bg-[#0c0c10] transition-colors duration-200"
                 >
                   <img
                     src={project.thumbnailUrl}
                     alt={`${project.title} screenshot`}
                     loading="lazy"
-                    className="aspect-[16/10] w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                    className="aspect-[16/9] w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
                   />
                 </Link>
 
@@ -266,16 +285,26 @@ export function FeaturedProjectsSection() {
                 <div className="mt-5 flex flex-1 flex-col">
                   <div className="flex items-center justify-between gap-3">
                     <Link to={`/projects/${project.slug}`} className="min-w-0">
-                      <h4 className="font-['Sora'] text-xl font-semibold text-white transition-colors group-hover:text-[#ff7a29] sm:text-2xl">
+                      <h4 className="project-card-title font-['Sora'] text-xl font-semibold text-white transition-colors sm:text-2xl">
                         {project.title}
                       </h4>
                     </Link>
-                    <span className="shrink-0 text-sm text-[#ff8a47]">{project.category}</span>
+                    <span
+                      className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold"
+                      style={{ color: 'var(--pt-secondary)' }}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: 'var(--pt-primary)' }}
+                        aria-hidden="true"
+                      />
+                      <span>{project.category}</span>
+                    </span>
                   </div>
-                  <p className="mt-2.5 line-clamp-2 text-sm leading-relaxed text-zinc-400 sm:text-base">
+                  <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-zinc-400">
                     {project.shortDescription}
                   </p>
-                  <div className="mt-4 mb-5 flex flex-wrap gap-2">
+                  <div className="mt-4 mb-5 flex flex-wrap gap-1.5">
                     {dedupeTechnologies(project.technologies || []).map((tech) => {
                       const meta = getSkillMeta(skillMap, tech);
                       return (
@@ -294,10 +323,14 @@ export function FeaturedProjectsSection() {
                   <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] pt-4">
                     <Link
                       to={`/projects/${project.slug}`}
-                      className="group/link inline-flex items-center gap-1.5 text-sm font-semibold text-white transition-colors hover:text-[#ff5c00]"
+                      className="group/link inline-flex items-center gap-1.5 text-sm font-semibold text-white transition-colors"
                     >
                       <span>Case Study</span>
-                      <ArrowUpRight className="h-4 w-4 text-[#ff5c00] transition-transform duration-200 group-hover/link:translate-x-0.5 group-hover/link:-translate-y-0.5" aria-hidden="true" />
+                      <ArrowUpRight
+                        className="h-4 w-4 transition-transform duration-200 group-hover/link:translate-x-0.5 group-hover/link:-translate-y-0.5"
+                        style={{ color: 'var(--pt-primary)' }}
+                        aria-hidden="true"
+                      />
                     </Link>
 
                     {(cardGithubHref || cardDemoHref) && (
@@ -308,7 +341,7 @@ export function FeaturedProjectsSection() {
                             target="_blank"
                             rel="noopener noreferrer"
                             aria-label={`${project.title} GitHub repository`}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-[#16161d] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-[#ff5c00] hover:text-white"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-[#16161d] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/30 hover:text-white"
                           >
                             <Github className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>GitHub</span>
@@ -320,7 +353,7 @@ export function FeaturedProjectsSection() {
                             target="_blank"
                             rel="noopener noreferrer"
                             aria-label={`${project.title} live demo`}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-[#ff5c00]/35 bg-[#ff5c00]/12 px-3 py-1.5 text-xs font-medium text-[#ff9a52] transition-colors hover:border-[#ff5c00] hover:bg-[#ff5c00] hover:text-white"
+                            className="project-card-demo-btn inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium"
                           >
                             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>Live Demo</span>

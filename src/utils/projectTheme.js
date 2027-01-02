@@ -1,62 +1,60 @@
 /**
- * Dynamic Project Color Theme Engine
+ * Centralized Project Theme Management Engine
  *
- * Extracts the dominant visual accent color directly from any uploaded project thumbnail
- * (via offscreen canvas hue-bucket weighting) and generates an accessible, dark-mode-tuned
- * palette scoped to the Project Details page via CSS custom properties.
+ * Supports:
+ * 1. Explicit admin-configured per-project themes stored in Appwrite (`themeConfig` JSON):
+ *    primary, secondary, accent, background, surface, text, and optional presetId.
+ * 2. Curated predefined palettes + custom color picker tokens.
+ * 3. Optional thumbnail color extraction (for auto-detecting a starting palette in the Admin Panel
+ *    or gracefully supporting legacy projects without a saved `themeConfig`).
  *
- * Never hardcodes colors per project; gracefully falls back to the portfolio's signature
- * obsidian + orange theme if an image is monochrome, unavailable, or blocks CORS pixel reads.
+ * All tokens are strictly scoped to `.project-detail-themed` or `.project-card-themed` via
+ * CSS custom properties (`--pt-*`) so project themes never bleed into the global portfolio theme.
  */
 
 const SAMPLE_SIZE = 64;
 const HUE_BUCKETS = 24; // 15 deg per bucket
-const THEME_SESSION_KEY = 'mj_project_theme_cache_v1';
+const THEME_SESSION_KEY = 'mj_project_theme_cache_v2';
 const themeCache = new Map();
 
-function readPersistedTheme(imageUrl) {
-  if (typeof window === 'undefined' || !imageUrl) return null;
-  try {
-    const raw = window.sessionStorage.getItem(THEME_SESSION_KEY);
-    if (!raw) return null;
-    const map = JSON.parse(raw);
-    const hit = map?.[imageUrl];
-    if (hit && typeof hit.accent === 'string' && typeof hit.accentRgb === 'string') {
-      themeCache.set(imageUrl, hit);
-      return hit;
-    }
-  } catch {
-    // Ignore storage access errors
-  }
-  return null;
-}
-
-function persistTheme(imageUrl, theme) {
-  if (typeof window === 'undefined' || !imageUrl || !theme?.isExtracted) return;
-  try {
-    const raw = window.sessionStorage.getItem(THEME_SESSION_KEY);
-    const map = raw ? JSON.parse(raw) : {};
-    map[imageUrl] = theme;
-    window.sessionStorage.setItem(THEME_SESSION_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore quota / private mode restrictions
-  }
-}
-
-export const DEFAULT_PROJECT_THEME = Object.freeze({
-  accent: '#ff5c00',
-  accentBright: '#ff8a47',
-  accentDeep: '#9a3412',
-  accentRgb: '255, 92, 0',
-  accentBrightRgb: '255, 138, 71',
-  accentDeepRgb: '154, 52, 18',
-  onAccent: '#ffffff',
-  hue: 22,
-  isExtracted: false,
-});
+const HEX_SHORT_RE = /^#([0-9a-f]{3})$/i;
+const HEX_FULL_RE = /^#([0-9a-f]{6})$/i;
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
+}
+
+export function normalizeHexColor(value, fallback = '#ff5c00') {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  const shortMatch = trimmed.match(HEX_SHORT_RE);
+  if (shortMatch) {
+    const [r, g, b] = shortMatch[1].split('');
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  if (HEX_FULL_RE.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  return fallback;
+}
+
+export function isValidHexColor(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return HEX_FULL_RE.test(trimmed) || HEX_SHORT_RE.test(trimmed);
+}
+
+export function hexToRgb(hex) {
+  const safe = normalizeHexColor(hex, '#ff5c00').slice(1);
+  return {
+    r: parseInt(safe.slice(0, 2), 16),
+    g: parseInt(safe.slice(2, 4), 16),
+    b: parseInt(safe.slice(4, 6), 16),
+  };
+}
+
+export function rgbToHex(r, g, b) {
+  return `#${[r, g, b].map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('')}`;
 }
 
 export function rgbToHsl(r, g, b) {
@@ -110,10 +108,6 @@ export function hslToRgb(h, s, l) {
   };
 }
 
-function rgbToHex(r, g, b) {
-  return `#${[r, g, b].map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('')}`;
-}
-
 function relativeLuminance(r, g, b) {
   const toLinear = (c) => {
     const n = c / 255;
@@ -122,59 +116,286 @@ function relativeLuminance(r, g, b) {
   return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
 }
 
+function mixHex(hexA, hexB, weightB = 0.5) {
+  const a = hexToRgb(hexA);
+  const b = hexToRgb(hexB);
+  const w = clamp(weightB, 0, 1);
+  return rgbToHex(
+    a.r * (1 - w) + b.r * w,
+    a.g * (1 - w) + b.g * w,
+    a.b * (1 - w) + b.b * w,
+  );
+}
+
+function formatRgbString({ r, g, b }) {
+  return `${r}, ${g}, ${b}`;
+}
+
+export const PROJECT_THEME_PRESETS = Object.freeze([
+  {
+    id: 'obsidian-orange',
+    name: 'Obsidian Orange',
+    description: 'Portfolio signature charcoal and vibrant orange',
+    primary: '#ff5c00',
+    secondary: '#ff8a47',
+    accent: '#ff6b1a',
+    background: '#09090b',
+    surface: '#111116',
+    text: '#fafafa',
+  },
+  {
+    id: 'electric-cobalt',
+    name: 'Electric Cobalt',
+    description: 'Deep slate canvas with crisp cobalt blue accents',
+    primary: '#2563eb',
+    secondary: '#60a5fa',
+    accent: '#3b82f6',
+    background: '#060913',
+    surface: '#0e1526',
+    text: '#f8fafc',
+  },
+  {
+    id: 'emerald-matrix',
+    name: 'Emerald Matrix',
+    description: 'Dark graphite paired with vivid emerald green',
+    primary: '#10b981',
+    secondary: '#34d399',
+    accent: '#059669',
+    background: '#060c0a',
+    surface: '#0e1915',
+    text: '#f0fdf4',
+  },
+  {
+    id: 'royal-violet',
+    name: 'Royal Violet',
+    description: 'Midnight plum canvas with luminous violet tones',
+    primary: '#7c3aed',
+    secondary: '#a78bfa',
+    accent: '#8b5cf6',
+    background: '#090712',
+    surface: '#130f22',
+    text: '#faf5ff',
+  },
+  {
+    id: 'crimson-pulse',
+    name: 'Crimson Pulse',
+    description: 'Obsidian charcoal with bold rose-crimson energy',
+    primary: '#e11d48',
+    secondary: '#fb7185',
+    accent: '#f43f5e',
+    background: '#0e070a',
+    surface: '#1a0f15',
+    text: '#fff1f2',
+  },
+  {
+    id: 'cyber-teal',
+    name: 'Cyber Teal',
+    description: 'Deep ocean dark theme with cyan-teal highlights',
+    primary: '#06b6d4',
+    secondary: '#22d3ee',
+    accent: '#0891b2',
+    background: '#050c0f',
+    surface: '#0b181e',
+    text: '#ecfeff',
+  },
+  {
+    id: 'solar-amber',
+    name: 'Solar Amber',
+    description: 'Warm espresso dark mode with golden amber highlights',
+    primary: '#f59e0b',
+    secondary: '#fbbf24',
+    accent: '#d97706',
+    background: '#0d0a05',
+    surface: '#19130a',
+    text: '#fffbeb',
+  },
+  {
+    id: 'arctic-editorial',
+    name: 'Arctic Light',
+    description: 'Clean high-contrast editorial light theme',
+    primary: '#2563eb',
+    secondary: '#0f172a',
+    accent: '#3b82f6',
+    background: '#f4f6fb',
+    surface: '#ffffff',
+    text: '#0f172a',
+  },
+]);
+
+export const DEFAULT_PROJECT_THEME_INPUT = Object.freeze({
+  presetId: 'obsidian-orange',
+  primary: '#ff5c00',
+  secondary: '#ff8a47',
+  accent: '#ff5c00',
+  background: '#09090b',
+  surface: '#111116',
+  text: '#fafafa',
+});
+
+/**
+ * Expands a minimal 6-color project theme configuration into complete accessible CSS tokens.
+ */
+export function buildProjectTheme(input = DEFAULT_PROJECT_THEME_INPUT, { isExtracted = false, isConfigured = false } = {}) {
+  const primaryHex = normalizeHexColor(input?.primary, DEFAULT_PROJECT_THEME_INPUT.primary);
+  const secondaryHex = normalizeHexColor(input?.secondary, DEFAULT_PROJECT_THEME_INPUT.secondary);
+  const accentHex = normalizeHexColor(input?.accent || primaryHex, primaryHex);
+  const backgroundHex = normalizeHexColor(input?.background, DEFAULT_PROJECT_THEME_INPUT.background);
+  const surfaceHex = normalizeHexColor(input?.surface, DEFAULT_PROJECT_THEME_INPUT.surface);
+  const textHex = normalizeHexColor(input?.text, DEFAULT_PROJECT_THEME_INPUT.text);
+
+  const primaryRgbObj = hexToRgb(primaryHex);
+  const secondaryRgbObj = hexToRgb(secondaryHex);
+  const accentRgbObj = hexToRgb(accentHex);
+  const bgRgbObj = hexToRgb(backgroundHex);
+  const surfaceRgbObj = hexToRgb(surfaceHex);
+  const textRgbObj = hexToRgb(textHex);
+
+  const { h, s, l } = rgbToHsl(accentRgbObj.r, accentRgbObj.g, accentRgbObj.b);
+  const brightRgbObj = hslToRgb(h, clamp(Math.max(s, 0.55), 0.45, 0.96), clamp(l + 0.16, 0.52, 0.8));
+  const deepRgbObj = hslToRgb(h, clamp(s * 0.92, 0.4, 0.92), clamp(l - 0.2, 0.18, 0.4));
+
+  const accentBright = rgbToHex(brightRgbObj.r, brightRgbObj.g, brightRgbObj.b);
+  const accentDeep = rgbToHex(deepRgbObj.r, deepRgbObj.g, deepRgbObj.b);
+
+  const primaryLum = relativeLuminance(primaryRgbObj.r, primaryRgbObj.g, primaryRgbObj.b);
+  const accentLum = relativeLuminance(accentRgbObj.r, accentRgbObj.g, accentRgbObj.b);
+  const surfaceLum = relativeLuminance(surfaceRgbObj.r, surfaceRgbObj.g, surfaceRgbObj.b);
+  const isLightSurface = surfaceLum > 0.45;
+
+  const onPrimary = primaryLum > 0.42 ? '#09090b' : '#ffffff';
+  const onAccent = accentLum > 0.42 ? '#09090b' : '#ffffff';
+  const textMuted = mixHex(textHex, surfaceHex, isLightSurface ? 0.34 : 0.36);
+  const surfaceElevated = isLightSurface
+    ? mixHex(surfaceHex, '#e2e8f0', 0.38)
+    : mixHex(surfaceHex, '#ffffff', 0.055);
+  const borderColor = isLightSurface
+    ? 'rgba(15, 23, 42, 0.12)'
+    : 'rgba(255, 255, 255, 0.09)';
+
+  return {
+    presetId: typeof input?.presetId === 'string' && input.presetId.trim() ? input.presetId.trim() : 'custom',
+    primary: primaryHex,
+    secondary: secondaryHex,
+    accent: accentHex,
+    accentBright,
+    accentDeep,
+    background: backgroundHex,
+    surface: surfaceHex,
+    surfaceElevated,
+    text: textHex,
+    textMuted,
+    border: borderColor,
+    primaryRgb: formatRgbString(primaryRgbObj),
+    secondaryRgb: formatRgbString(secondaryRgbObj),
+    accentRgb: formatRgbString(accentRgbObj),
+    accentBrightRgb: formatRgbString(brightRgbObj),
+    accentDeepRgb: formatRgbString(deepRgbObj),
+    backgroundRgb: formatRgbString(bgRgbObj),
+    surfaceRgb: formatRgbString(surfaceRgbObj),
+    textRgb: formatRgbString(textRgbObj),
+    onPrimary,
+    onAccent,
+    isLightSurface,
+    hue: h,
+    isExtracted: Boolean(isExtracted),
+    isConfigured: Boolean(isConfigured),
+  };
+}
+
+export const DEFAULT_PROJECT_THEME = Object.freeze(
+  buildProjectTheme(DEFAULT_PROJECT_THEME_INPUT, { isExtracted: false, isConfigured: false }),
+);
+
+/**
+ * Safely parses a project's `themeConfig` column (JSON string or object) stored in Appwrite.
+ * Returns null if unset or malformed.
+ */
+export function parseProjectThemeConfig(rawConfig) {
+  if (!rawConfig) return null;
+  let obj = rawConfig;
+  if (typeof rawConfig === 'string') {
+    const trimmed = rawConfig.trim();
+    if (!trimmed) return null;
+    try {
+      obj = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== 'object') return null;
+
+  const hasAnyColor = ['primary', 'secondary', 'accent', 'background', 'surface', 'text'].some((k) =>
+    isValidHexColor(obj[k]),
+  );
+  if (!hasAnyColor) return null;
+
+  const rawPresetId = obj.presetId || obj.id;
+  return {
+    presetId: typeof rawPresetId === 'string' && rawPresetId.trim() ? rawPresetId.trim().slice(0, 64) : 'custom',
+    primary: normalizeHexColor(obj.primary || obj.accent, DEFAULT_PROJECT_THEME_INPUT.primary),
+    secondary: normalizeHexColor(obj.secondary || obj.accentBright || obj.primary, DEFAULT_PROJECT_THEME_INPUT.secondary),
+    accent: normalizeHexColor(obj.accent || obj.primary, DEFAULT_PROJECT_THEME_INPUT.accent),
+    background: normalizeHexColor(obj.background, DEFAULT_PROJECT_THEME_INPUT.background),
+    surface: normalizeHexColor(obj.surface, DEFAULT_PROJECT_THEME_INPUT.surface),
+    text: normalizeHexColor(obj.text, DEFAULT_PROJECT_THEME_INPUT.text),
+  };
+}
+
+/**
+ * Serializes a validated 6-color theme input object to a compact JSON string for Appwrite storage.
+ */
+export function serializeProjectThemeConfig(input) {
+  if (!input) return '';
+  const parsed = parseProjectThemeConfig(input);
+  if (!parsed) return '';
+  return JSON.stringify(parsed);
+}
+
 /**
  * Computes perceptual dark-mode theme tokens from an extracted dominant RGB color.
  * Preserves the exact hue of the thumbnail while tuning saturation/lightness so accents
- * remain vivid, harmonious, and WCAG-readable on #09090b obsidian backgrounds.
+ * remain vivid, harmonious, and WCAG-readable on dark surfaces.
  */
 export function buildProjectThemeFromRgb(r, g, b) {
   const { h, s } = rgbToHsl(r, g, b);
 
-  // Perceptual lightness calibration by hue band so blues/reds/greens/ambers all pop evenly on obsidian
   let targetAccentL = 0.52;
   let targetBrightL = 0.7;
 
   if (h >= 200 && h <= 265) {
-    // Royal blue / cobalt / indigo need slightly higher lightness on dark surfaces
     targetAccentL = 0.58;
     targetBrightL = 0.73;
   } else if (h >= 340 || h <= 15) {
-    // Crimson / red
     targetAccentL = 0.56;
     targetBrightL = 0.72;
   } else if (h >= 100 && h <= 165) {
-    // Forest / emerald green
     targetAccentL = 0.45;
     targetBrightL = 0.65;
   } else if (h >= 40 && h <= 70) {
-    // Amber / gold / yellow
     targetAccentL = 0.52;
     targetBrightL = 0.68;
   }
 
   const accentSat = clamp(Math.max(s, 0.72), 0.7, 0.92);
   const brightSat = clamp(accentSat * 0.95, 0.68, 0.94);
-  const deepSat = clamp(accentSat * 0.92, 0.62, 0.88);
 
   const primary = hslToRgb(h, accentSat, targetAccentL);
-  const bright = hslToRgb(h, brightSat, targetBrightL);
-  const deep = hslToRgb(h, deepSat, clamp(targetAccentL - 0.2, 0.24, 0.36));
+  const secondary = hslToRgb(h, brightSat, targetBrightL);
+  const bgTint = hslToRgb(h, clamp(accentSat * 0.28, 0.12, 0.28), 0.045);
+  const surfaceTint = hslToRgb(h, clamp(accentSat * 0.26, 0.12, 0.26), 0.08);
 
-  // Ensure crisp readable button foreground contrast against solid primary accent
-  const lum = relativeLuminance(primary.r, primary.g, primary.b);
-  const onAccent = lum > 0.42 ? '#09090b' : '#ffffff';
-
-  return {
-    accent: rgbToHex(primary.r, primary.g, primary.b),
-    accentBright: rgbToHex(bright.r, bright.g, bright.b),
-    accentDeep: rgbToHex(deep.r, deep.g, deep.b),
-    accentRgb: `${primary.r}, ${primary.g}, ${primary.b}`,
-    accentBrightRgb: `${bright.r}, ${bright.g}, ${bright.b}`,
-    accentDeepRgb: `${deep.r}, ${deep.g}, ${deep.b}`,
-    onAccent,
-    hue: h,
-    isExtracted: true,
-  };
+  return buildProjectTheme(
+    {
+      presetId: 'auto-thumbnail',
+      primary: rgbToHex(primary.r, primary.g, primary.b),
+      secondary: rgbToHex(secondary.r, secondary.g, secondary.b),
+      accent: rgbToHex(primary.r, primary.g, primary.b),
+      background: rgbToHex(bgTint.r, bgTint.g, bgTint.b),
+      surface: rgbToHex(surfaceTint.r, surfaceTint.g, surfaceTint.b),
+      text: '#f8fafc',
+    },
+    { isExtracted: true, isConfigured: false },
+  );
 }
 
 /**
@@ -208,7 +429,6 @@ export function extractDominantRgbFromPixels(pixelData, width, height) {
       const b = pixelData[idx + 2];
       const { h, s, l } = rgbToHsl(r, g, b);
 
-      // Ignore near-black, near-white, and grey neutral UI chrome/bezels
       if (s < 0.18 || l < 0.08 || l > 0.9) continue;
 
       const chromaWeight = Math.pow(s, 1.45) * (1 - Math.min(0.85, Math.abs(l - 0.44) * 1.15));
@@ -225,10 +445,8 @@ export function extractDominantRgbFromPixels(pixelData, width, height) {
     }
   }
 
-  // Require meaningful chromatic presence; otherwise fall back to default portfolio accent
   if (totalChromaticWeight < 1.5) return null;
 
-  // Score each bucket together with its immediate +/- 15 deg hue neighbors for smooth peak detection
   let bestIdx = -1;
   let bestClusterWeight = 0;
 
@@ -260,19 +478,90 @@ export function extractDominantRgbFromPixels(pixelData, width, height) {
 }
 
 /**
- * Maps a ProjectTheme object into inline CSS custom properties scoped to the project page.
+ * Synchronously resolves a project's complete theme without flashing default orange.
+ * Priority:
+ * 1. Pre-resolved `project.theme` (if configured)
+ * 2. Stored Appwrite `project.themeConfig` JSON
+ * 3. Cached thumbnail extraction result
+ * 4. Default obsidian-orange fallback
+ */
+export function resolveProjectTheme(project) {
+  if (!project) return DEFAULT_PROJECT_THEME;
+
+  if (project.theme && project.theme.isConfigured && project.theme.primaryRgb) {
+    return project.theme;
+  }
+
+  const parsedConfig = parseProjectThemeConfig(project.themeConfig);
+  if (parsedConfig) {
+    return buildProjectTheme(parsedConfig, { isExtracted: false, isConfigured: true });
+  }
+
+  if (project.thumbnailUrl) {
+    const cached = getCachedProjectThemeOrNull(project.thumbnailUrl);
+    if (cached) return cached;
+  }
+
+  return DEFAULT_PROJECT_THEME;
+}
+
+/**
+ * Maps a ProjectTheme object into inline CSS custom properties scoped strictly to the project container.
  */
 export function projectThemeToCssVars(theme = DEFAULT_PROJECT_THEME) {
-  const t = theme || DEFAULT_PROJECT_THEME;
+  const t = theme?.primaryRgb ? theme : buildProjectTheme(theme || DEFAULT_PROJECT_THEME_INPUT);
   return {
+    '--pt-primary': t.primary,
+    '--pt-primary-rgb': t.primaryRgb,
+    '--pt-secondary': t.secondary,
+    '--pt-secondary-rgb': t.secondaryRgb,
     '--pt-accent': t.accent,
     '--pt-accent-bright': t.accentBright,
     '--pt-accent-deep': t.accentDeep,
     '--pt-accent-rgb': t.accentRgb,
     '--pt-accent-bright-rgb': t.accentBrightRgb,
     '--pt-accent-deep-rgb': t.accentDeepRgb,
+    '--pt-bg': t.background,
+    '--pt-bg-rgb': t.backgroundRgb,
+    '--pt-surface': t.surface,
+    '--pt-surface-rgb': t.surfaceRgb,
+    '--pt-surface-elevated': t.surfaceElevated,
+    '--pt-text': t.text,
+    '--pt-text-rgb': t.textRgb,
+    '--pt-text-muted': t.textMuted,
+    '--pt-border': t.border,
+    '--pt-on-primary': t.onPrimary,
     '--pt-on-accent': t.onAccent,
   };
+}
+
+function readPersistedTheme(imageUrl) {
+  if (typeof window === 'undefined' || !imageUrl) return null;
+  try {
+    const raw = window.sessionStorage.getItem(THEME_SESSION_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw);
+    const hit = map?.[imageUrl];
+    if (hit && typeof hit.accent === 'string' && typeof hit.primaryRgb === 'string') {
+      themeCache.set(imageUrl, hit);
+      return hit;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return null;
+}
+
+function persistTheme(imageUrl, theme) {
+  if (typeof window === 'undefined' || !imageUrl || !theme?.isExtracted) return;
+  try {
+    const raw = window.sessionStorage.getItem(THEME_SESSION_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    map[imageUrl] = theme;
+    window.sessionStorage.setItem(THEME_SESSION_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore quota / private mode restrictions
+  }
 }
 
 async function loadDrawableImage(imageUrl) {
@@ -287,8 +576,6 @@ async function loadDrawableImage(imageUrl) {
     return { source: img, cleanup: () => {} };
   }
 
-  // Fetch with explicit CORS + cache: 'no-store' so it never collides with
-  // a prior non-CORS <img> cache entry in Chromium/Safari.
   if (typeof fetch === 'function') {
     const res = await fetch(imageUrl, {
       mode: 'cors',
@@ -338,8 +625,8 @@ async function loadDrawableImage(imageUrl) {
 }
 
 /**
- * Asynchronously extracts a ProjectTheme from an image URL (Appwrite Storage URL or data URI).
- * Caches results by URL so revisiting a project applies its theme synchronously without flicker.
+ * Extracts a ProjectTheme from an image URL (used by Admin "Auto-detect from Thumbnail"
+ * and as a seamless fallback for legacy projects that have not saved an explicit `themeConfig`).
  */
 export async function extractProjectThemeFromImage(imageUrl) {
   if (!imageUrl || typeof window === 'undefined' || typeof document === 'undefined') {
@@ -377,9 +664,13 @@ export async function extractProjectThemeFromImage(imageUrl) {
   }
 }
 
+export function getCachedProjectThemeOrNull(imageUrl) {
+  if (!imageUrl) return null;
+  return themeCache.get(imageUrl) || readPersistedTheme(imageUrl) || null;
+}
+
 export function getCachedProjectTheme(imageUrl) {
-  if (!imageUrl) return DEFAULT_PROJECT_THEME;
-  return themeCache.get(imageUrl) || readPersistedTheme(imageUrl) || DEFAULT_PROJECT_THEME;
+  return getCachedProjectThemeOrNull(imageUrl) || DEFAULT_PROJECT_THEME;
 }
 
 export function clearProjectThemeCache() {
@@ -392,4 +683,3 @@ export function clearProjectThemeCache() {
     }
   }
 }
-
